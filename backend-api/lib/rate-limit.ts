@@ -43,14 +43,16 @@ export interface RateLimitResult {
  */
 export function checkSlidingWindowRateLimit(
   ip: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  bucketKey: string = 'default'
 ): RateLimitResult {
+  const mapKey = `${bucketKey}:${ip}`;
   const windowStart = nowMs - RATE_LIMIT_WINDOW_MS;
-  const existing = ipRequestTimestamps.get(ip) ?? [];
+  const existing = ipRequestTimestamps.get(mapKey) ?? [];
   const activeTimestamps = existing.filter((ts) => ts > windowStart);
 
   if (activeTimestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
-    ipRequestTimestamps.set(ip, activeTimestamps);
+    ipRequestTimestamps.set(mapKey, activeTimestamps);
     const oldestInWindow = activeTimestamps[0] ?? nowMs;
     const retryAfterMs = Math.max(1_000, oldestInWindow + RATE_LIMIT_WINDOW_MS - nowMs);
     return {
@@ -61,7 +63,7 @@ export function checkSlidingWindowRateLimit(
   }
 
   activeTimestamps.push(nowMs);
-  ipRequestTimestamps.set(ip, activeTimestamps);
+  ipRequestTimestamps.set(mapKey, activeTimestamps);
 
   // Prevent unbounded memory growth across long-lived serverless instances.
   if (ipRequestTimestamps.size > MAX_TRACKED_IPS) {
