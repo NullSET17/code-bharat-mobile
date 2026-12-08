@@ -1,41 +1,85 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+# AGENTS.md — Mobile Engineering Constitution
 
-## Expo has changed — do not trust your training data
+This repository is an **Expo Router (React Native + TypeScript strict)** mobile hackathon application. Every human contributor and AI coding agent MUST strictly enforce all 5 Mobile Pillars below without exception.
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+---
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+## Pillar 1 — Role Identification & Strict File Ownership
 
-## Commands
+**Mandatory Prompt Protocol:**
+Every prompt MUST start with `I am Person [A/B/C/D]`.
+If a prompt does not declare an active role (`Person A`, `Person B`, `Person C`, or `Person D`), pause and ask the user to identify their role before editing any code.
+**Refuse to modify files outside the active role's scope unless explicitly instructed by Person A.**
 
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+### Role Ownership Matrix
 
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
+- **Person A (Team Lead & Backend/Supabase Architect)**
+  - **Owned Paths:** `supabase/**`, `backend-api/**` (Vercel/Edge API routes), `.env.example`, `package.json`, `ARCHITECTURE.md`
+  - **Responsibilities:** AI endpoints, IP rate limits, database schemas and RLS policies, server-only secrets, and package installs (`npx expo install <package>`).
 
-Run lint and typecheck before declaring any task done.
+- **Person B (Full-Stack Mobile Integrator)**
+  - **Owned Paths:** `src/lib/api-client.ts`, `src/lib/auth-storage.ts`, `src/types/**`, and event/state hooks in `app/**/*.tsx`
+  - **Responsibilities:** TypeScript contracts, resilient fetch wrappers, `expo-secure-store` token helpers, Stage Demo Fallback, and connecting mobile UI events to APIs **without altering styles or layout**.
 
-## Navigation & Routing
+- **Person C (Mobile UI/UX Designer)**
+  - **Owned Paths:** `components/**`, `app/**/*.tsx`, `src/lib/mock-data.ts`
+  - **Responsibilities:** Native screens, haptics, animations, and the 4 mandatory UI states reading from `src/lib/mock-data.ts`, following `.agent/skills/mobile-ui-pro.md`.
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+- **Person D (QA, Device Testing & Docs Lead)**
+  - **Owned Paths:** `README.md`, `tests/**`, `assets/**`
+  - **Responsibilities:** Expo Go physical device QA, TypeScript build checks (`npx tsc --noEmit`), launch video, and project documentation.
 
-## Building with EAS
+---
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+## Pillar 2 — Anti-Vibe-Code & Mobile Zero-Crash Rules
 
-## Rules
+1. **Defensive Null Safety:** Always use optional chaining and fallbacks (`data?.items ?? []`) so `FlatList` and mobile views never crash on empty or partial payloads.
+2. **Double-Tap & Concurrency Locks:** Disable every `Pressable`/`Button` (`disabled={isLoading}`) while pending and abort duplicate requests via `AbortController`.
+3. **Safe AI JSON Parsing:** Validate all API JSON responses with `zod` inside `try/catch` blocks; never trust raw `JSON.parse()`.
+4. **Timeout & Flaky Wi-Fi Resilience:** Enforce `<= 9000ms` `AbortController` timeouts on all network calls and trigger Stage Demo Fallback cleanly on network drops.
+5. **FlatList & Keyboard Discipline:** Never nest a `FlatList` inside a vertical `ScrollView`; always wrap form screens in `SafeAreaView` + `KeyboardAvoidingView` so the mobile keyboard never covers inputs or submit buttons.
+6. **Media Upload Hard Limits:** Compress images and reject files `> 4MB` BEFORE uploading to backend endpoints.
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+---
+
+## Pillar 3 — Mandatory Mobile Security Guardrails (Zero-Tolerance)
+
+1. **Zero Embedded AI Secrets:** NEVER put `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `SUPABASE_SERVICE_ROLE_KEY` inside the mobile app or `EXPO_PUBLIC_*` variables (mobile bundles can be decompiled). All LLM calls MUST run on a server endpoint (Supabase Edge Function or Vercel API route).
+2. **Secure Token Storage:** Store auth tokens using `expo-secure-store` via `src/lib/auth-storage.ts` (never plain `AsyncStorage`).
+3. **Input Validation & Rate Limiting:** Validate all inputs with `zod` (`<= 10,000` chars) on both client and backend, and enforce IP rate limiting on backend endpoints.
+4. **Database RLS:** Enable Row Level Security (RLS) on all Supabase tables.
+5. **Sanitized Errors:** Never display raw stack traces or backend paths in mobile alerts/toasts.
+
+---
+
+## Pillar 4 — Git & GitHub Judge-Readiness
+
+- **Branch Discipline:** Never commit directly to `main`. Use role-aligned feature branches:
+  - `feat/backend` (Person A)
+  - `feat/integration` (Person B)
+  - `feat/frontend` (Person C)
+  - `docs/qa` (Person D)
+- **Milestone Commits:** Commit small, working milestones with clear commit messages.
+- **Pre-Merge Secret Check:** Verify `git status` shows zero `.env` or `.env.local` files before merging any branch.
+
+---
+
+## Pillar 5 — Release & Expo Build Gate
+
+Before marking any task complete or merging to `main`:
+1. Verify `npx tsc --noEmit` passes with **0 errors** (TypeScript `strict: true`).
+2. Test on physical Android/iOS devices via **Expo Go**.
+3. Build a shareable APK/preview via **EAS Build** (`npx eas-cli@latest build`) if required.
+
+---
+
+## Toolchain & Project Conventions
+
+- **Expo Router Root:** Routes live in `app/` (`app/_layout.tsx` wraps the app in `ErrorBoundary`). Keep non-route logic in `src/` and UI components in `components/`.
+- **UI Craft Skill:** All UI work MUST follow `.agent/skills/mobile-ui-pro.md`.
+- **Backend Contract:** All API payloads and database schemas MUST stay synchronized with `ARCHITECTURE.md`.
+- **Standard Commands:**
+  - `npx expo install <package>` (install SDK-compatible native/JS packages)
+  - `npx tsc --noEmit` (strict TypeScript verification)
+  - `npx expo lint` (lint check)
+  - `npx expo start` (start Metro dev server for Expo Go)
