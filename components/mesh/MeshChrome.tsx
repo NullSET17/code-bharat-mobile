@@ -1,64 +1,91 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { DEMO_SAMPLES } from '@/lib/mock-data';
-import type { DemoSample } from '@/types/api';
+import { SCREEN_DEMO_SAMPLES, type ScreenDemoChip } from '@/lib/mock-data';
 
+import { triggerLightHaptic } from './haptics';
 import { ACCENT, CANVAS, INK, LINE, MONO, MUTED, SLATE, SOS, SURFACE } from './theme';
+import type { MeshTelemetry } from './types';
 
 export function ErrorBanner({
   message,
   disabled,
   onRetry,
+  onDismiss,
 }: {
   message: string;
   disabled: boolean;
   onRetry: () => void;
+  onDismiss: () => void;
 }) {
   return (
     <View style={styles.errorBanner} accessibilityRole="alert">
       <View style={styles.errorTextWrap}>
-        <Text style={styles.errorTitle}>Action needed</Text>
+        <Text style={styles.errorTitle}>Offline Mesh Notice</Text>
         <Text style={styles.errorBody}>{message}</Text>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Retry"
-        disabled={disabled}
-        onPress={onRetry}
-        style={({ pressed }) => [
-          styles.retryButton,
-          disabled ? styles.disabled : null,
-          pressed ? styles.pressed : null,
-        ]}
-      >
-        <Text style={styles.retryText}>Retry</Text>
-      </Pressable>
+      <View style={styles.errorActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Retry action"
+          disabled={disabled}
+          hitSlop={4}
+          onPress={() => {
+            void triggerLightHaptic();
+            onRetry();
+          }}
+          style={({ pressed }) => [
+            styles.retryButton,
+            disabled ? styles.disabled : null,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Text style={styles.retryText}>RETRY</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss notice"
+          disabled={disabled}
+          hitSlop={4}
+          onPress={() => {
+            void triggerLightHaptic();
+            onDismiss();
+          }}
+          style={({ pressed }) => [
+            styles.dismissButton,
+            disabled ? styles.disabled : null,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Text style={styles.dismissText}>Dismiss</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
 
 export function DemoChips({
+  samples = SCREEN_DEMO_SAMPLES.radar,
   disabled,
   onSelect,
 }: {
+  samples?: readonly ScreenDemoChip[];
   disabled: boolean;
-  onSelect: (sample: DemoSample) => void;
+  onSelect: (sample: ScreenDemoChip) => void;
 }) {
   return (
     <View style={styles.card}>
       <Text style={styles.cardLabel}>Offline Demo Samples</Text>
       <Text style={styles.body}>
-        Tap a cached flood sample to drive the mesh without a network.
+        Tap a cached flood scenario to drive the mesh with zero internet.
       </Text>
       <View style={styles.chipList}>
-        {DEMO_SAMPLES.map((sample) => (
+        {samples.map((sample) => (
           <Pressable
             key={sample.id}
             accessibilityRole="button"
-            accessibilityLabel={`Load ${sample.label} demo`}
+            accessibilityLabel={`Load ${sample.label}`}
             disabled={disabled}
             onPress={() => onSelect(sample)}
             style={({ pressed }) => [
@@ -76,14 +103,8 @@ export function DemoChips({
   );
 }
 
-export function SkeletonBlock({
-  steps,
-  activeIndex,
-}: {
-  steps: readonly string[];
-  activeIndex: number;
-}) {
-  const pulse = useRef(new Animated.Value(0.45)).current;
+function useShimmerOpacity(): Animated.Value {
+  const [pulse] = useState(() => new Animated.Value(0.45));
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -106,47 +127,154 @@ export function SkeletonBlock({
     };
   }, [pulse]);
 
+  return pulse;
+}
+
+function StepPills({
+  steps,
+  activeIndex,
+}: {
+  steps: readonly string[];
+  activeIndex: number;
+}) {
   return (
-    <View style={styles.card}>
-      <Text style={styles.cardLabel}>Mesh Working</Text>
-      <View style={styles.stepRow}>
-        {steps.map((step, index) => {
-          const active = index === activeIndex % steps.length;
-          return (
-            <View
-              key={step}
-              style={[styles.stepPill, active ? styles.stepPillActive : null]}
-            >
-              <Text style={[styles.stepText, active ? styles.stepTextActive : null]}>
-                {step}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
-      <Animated.View style={[styles.skelLg, { opacity: pulse }]} />
-      <Animated.View style={[styles.skelMd, { opacity: pulse }]} />
-      <Animated.View style={[styles.skelSm, { opacity: pulse }]} />
+    <View style={styles.stepRow}>
+      {steps.map((step, index) => {
+        const active = index === activeIndex % steps.length;
+        return (
+          <View
+            key={step}
+            style={[styles.stepPill, active ? styles.stepPillActive : null]}
+          >
+            <Text style={[styles.stepText, active ? styles.stepTextActive : null]}>
+              {step}
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
 
-export function TelemetryBar({
-  latencyMs,
-  confidence,
-  source,
-  action,
+export function RadarSkeleton({
+  steps,
+  activeIndex,
 }: {
-  latencyMs: number;
-  confidence: number;
-  source: string;
-  action: string;
+  steps: readonly string[];
+  activeIndex: number;
 }) {
+  const pulse = useShimmerOpacity();
+  return (
+    <View style={styles.skelScreen}>
+      <View style={styles.skelBody}>
+        <Animated.View style={[styles.skelPillBar, { opacity: pulse }]} />
+        <StepPills steps={steps} activeIndex={activeIndex} />
+        <Animated.View style={[styles.skelMapLarge, { opacity: pulse }]}>
+          <View style={styles.skelRing} />
+          <View style={styles.skelPinRow}>
+            <View style={styles.skelPinDot} />
+            <View style={styles.skelPinDot} />
+            <View style={styles.skelPinDot} />
+          </View>
+        </Animated.View>
+      </View>
+      <View style={styles.skelDock}>
+        <Animated.View style={[styles.skelCta, { opacity: pulse }]} />
+        <Animated.View style={[styles.skelToggle, { opacity: pulse }]} />
+      </View>
+    </View>
+  );
+}
+
+export function MeshSkeleton({
+  steps,
+  activeIndex,
+}: {
+  steps: readonly string[];
+  activeIndex: number;
+}) {
+  const pulse = useShimmerOpacity();
+  return (
+    <View style={styles.skelScreen}>
+      <View style={styles.skelPad}>
+        <View style={styles.card}>
+          <Animated.View style={[styles.skelSm, { opacity: pulse }]} />
+          <Animated.View style={[styles.skelLg, { opacity: pulse }]} />
+          <Animated.View style={[styles.skelMd, { opacity: pulse }]} />
+        </View>
+        <StepPills steps={steps} activeIndex={activeIndex} />
+        <Animated.View style={[styles.skelCta, { opacity: pulse }]} />
+        <View style={styles.skelHopRow}>
+          {[0, 1, 2, 3].map((slot) => (
+            <Animated.View
+              key={slot}
+              style={[styles.skelHopNode, { opacity: pulse }]}
+            />
+          ))}
+        </View>
+        {[0, 1].map((slot) => (
+          <View key={slot} style={styles.card}>
+            <Animated.View style={[styles.skelMd, { opacity: pulse }]} />
+            <Animated.View style={[styles.skelLg, { opacity: pulse }]} />
+            <Animated.View style={[styles.skelSm, { opacity: pulse }]} />
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+export function CommandSkeleton({
+  steps,
+  activeIndex,
+}: {
+  steps: readonly string[];
+  activeIndex: number;
+}) {
+  const pulse = useShimmerOpacity();
+  return (
+    <View style={styles.skelScreen}>
+      <View style={styles.skelKpiRow}>
+        {[0, 1, 2].map((slot) => (
+          <Animated.View key={slot} style={[styles.skelKpi, { opacity: pulse }]} />
+        ))}
+      </View>
+      <View style={styles.skelPad}>
+        <StepPills steps={steps} activeIndex={activeIndex} />
+      </View>
+      <View style={styles.skelSplit}>
+        <Animated.View style={[styles.skelMapCommand, { opacity: pulse }]} />
+        <View style={styles.skelFeed}>
+          <View style={styles.card}>
+            <Animated.View style={[styles.skelMd, { opacity: pulse }]} />
+            <Animated.View style={[styles.skelLg, { opacity: pulse }]} />
+            <Animated.View style={[styles.skelCta, { opacity: pulse }]} />
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function TelemetryBar({ telemetry }: { telemetry: MeshTelemetry }) {
+  const rttBadge =
+    telemetry.uplinkMs != null
+      ? `UPLINK: ${telemetry.uplinkMs}ms`
+      : `BLE RTT: ${telemetry.latencyMs}ms`;
+  const badges = [
+    rttBadge,
+    `HOP: ${telemetry.hopSummary}`,
+    `SIGNAL CONF: ${Math.round(telemetry.confidence * 100)}%`,
+    `TOWER DIST: ${telemetry.towerSummary}`,
+  ];
+
   return (
     <View style={styles.telemetry}>
-      <Text style={styles.telemetryText}>
-        {action} {latencyMs}ms | CONF {Math.round(confidence * 100)}% | {source}
-      </Text>
+      {badges.map((badge) => (
+        <View key={badge} style={styles.telemetryBadge}>
+          <Text style={styles.telemetryText}>{badge}</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -157,23 +285,31 @@ export function useCopyBanner(): {
   banner: React.ReactNode;
 } {
   const [visible, setVisible] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const copy = async (text: string) => {
-    try {
-      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {
-      // ignore missing haptics
-    }
+    await triggerLightHaptic();
     await Clipboard.setStringAsync(text);
     setVisible(true);
-    setTimeout(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => {
       setVisible(false);
     }, 2200);
   };
 
   const banner = visible ? (
     <View style={styles.copied}>
-      <Text style={styles.copiedText}>Copied to clipboard.</Text>
+      <Text style={styles.copiedText}>Copied!</Text>
     </View>
   ) : null;
 
@@ -232,7 +368,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     borderColor: LINE,
-    backgroundColor: CANVAS,
+    backgroundColor: SURFACE,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
@@ -247,6 +383,106 @@ const styles = StyleSheet.create({
   },
   stepTextActive: {
     color: ACCENT,
+  },
+  skelScreen: {
+    flex: 1,
+    justifyContent: 'space-between',
+  },
+  skelBody: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 10,
+  },
+  skelPad: {
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 10,
+  },
+  skelPillBar: {
+    height: 52,
+    borderRadius: 999,
+    backgroundColor: LINE,
+  },
+  skelMapLarge: {
+    flex: 1,
+    borderRadius: 18,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+  },
+  skelRing: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    borderWidth: 3,
+    borderColor: '#CBD5E1',
+  },
+  skelPinRow: {
+    flexDirection: 'row',
+    gap: 20,
+  },
+  skelPinDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#CBD5E1',
+  },
+  skelDock: {
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 10,
+    backgroundColor: SURFACE,
+    borderTopWidth: 1,
+    borderTopColor: LINE,
+  },
+  skelCta: {
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: LINE,
+  },
+  skelToggle: {
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: LINE,
+  },
+  skelHopRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  skelHopNode: {
+    flex: 1,
+    height: 56,
+    borderRadius: 12,
+    backgroundColor: LINE,
+  },
+  skelKpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+  },
+  skelKpi: {
+    flex: 1,
+    height: 72,
+    borderRadius: 14,
+    backgroundColor: LINE,
+  },
+  skelSplit: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 10,
+  },
+  skelMapCommand: {
+    flex: 65,
+    borderRadius: 18,
+    backgroundColor: LINE,
+  },
+  skelFeed: {
+    flex: 35,
   },
   skelLg: {
     height: 18,
@@ -267,17 +503,23 @@ const styles = StyleSheet.create({
     backgroundColor: LINE,
   },
   telemetry: {
-    borderRadius: 10,
-    backgroundColor: CANVAS,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  telemetryBadge: {
+    borderRadius: 8,
+    backgroundColor: SURFACE,
     borderWidth: 1,
     borderColor: LINE,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
   telemetryText: {
     fontFamily: MONO,
-    fontSize: 12,
-    color: SLATE,
+    fontSize: 11,
+    fontWeight: '700',
+    color: INK,
   },
   errorBanner: {
     backgroundColor: '#FEF2F2',
@@ -285,17 +527,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FECACA',
     padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 10,
   },
   errorTextWrap: {
-    flex: 1,
     gap: 2,
   },
   errorTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '800',
     color: '#991B1B',
   },
   errorBody: {
@@ -303,19 +542,39 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: '#B91C1C',
   },
+  errorActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
   retryButton: {
     minHeight: 48,
-    minWidth: 72,
+    minWidth: 96,
     borderRadius: 10,
     backgroundColor: SOS,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
   retryText: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '800',
     color: SURFACE,
+  },
+  dismissButton: {
+    minHeight: 48,
+    minWidth: 88,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    backgroundColor: SURFACE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  dismissText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#991B1B',
   },
   copied: {
     borderRadius: 10,
@@ -327,13 +586,14 @@ const styles = StyleSheet.create({
   },
   copiedText: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: '#065F46',
   },
   disabled: {
     opacity: 0.5,
   },
   pressed: {
-    opacity: 0.85,
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
 });

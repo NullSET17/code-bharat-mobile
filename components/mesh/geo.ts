@@ -131,22 +131,49 @@ export function buildRelayRoute(origin: GeoCoord, peers: readonly MeshPeer[]): R
 export function projectToMap(
   point: GeoCoord,
   width: number,
-  height: number
+  height: number,
+  center?: GeoCoord,
+  zoom = 1
 ): { x: number; y: number } {
-  const lonSpan = MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng;
-  const latSpan = MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat;
-  const x = ((point.lng - MAP_BOUNDS.minLng) / lonSpan) * width;
-  const y = (1 - (point.lat - MAP_BOUNDS.minLat) / latSpan) * height;
+  const lonSpan = (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng) / Math.max(1, zoom);
+  const latSpan = (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat) / Math.max(1, zoom);
+  const midLat = center?.lat ?? (MAP_BOUNDS.minLat + MAP_BOUNDS.maxLat) / 2;
+  const midLng = center?.lng ?? (MAP_BOUNDS.minLng + MAP_BOUNDS.maxLng) / 2;
+  const minLng = midLng - lonSpan / 2;
+  const minLat = midLat - latSpan / 2;
+
+  const x = ((point.lng - minLng) / lonSpan) * width;
+  const y = (1 - (point.lat - minLat) / latSpan) * height;
   return {
     x: clamp(x, 12, Math.max(12, width - 12)),
     y: clamp(y, 12, Math.max(12, height - 12)),
   };
 }
 
+/** Raw projection without edge clamping — used for flood zones and road lines. */
+export function projectUnclamped(
+  point: GeoCoord,
+  width: number,
+  height: number,
+  center?: GeoCoord,
+  zoom = 1
+): { x: number; y: number } {
+  const lonSpan = (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng) / Math.max(1, zoom);
+  const latSpan = (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat) / Math.max(1, zoom);
+  const midLat = center?.lat ?? (MAP_BOUNDS.minLat + MAP_BOUNDS.maxLat) / 2;
+  const midLng = center?.lng ?? (MAP_BOUNDS.minLng + MAP_BOUNDS.maxLng) / 2;
+  const minLng = midLng - lonSpan / 2;
+  const minLat = midLat - latSpan / 2;
+
+  const x = ((point.lng - minLng) / lonSpan) * width;
+  const y = (1 - (point.lat - minLat) / latSpan) * height;
+  return { x, y };
+}
+
 /** Meters across the cached map's longitude span at this latitude. */
-export function boundsWidthMeters(): number {
+export function boundsWidthMeters(zoom = 1): number {
   const midLat = (MAP_BOUNDS.minLat + MAP_BOUNDS.maxLat) / 2;
-  const lngSpan = MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng;
+  const lngSpan = (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng) / Math.max(1, zoom);
   return lngSpan * 111_320 * Math.cos(toRadians(midLat));
 }
 

@@ -5,15 +5,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   DemoChips,
   ErrorBanner,
-  SkeletonBlock,
+  RadarSkeleton,
   TelemetryBar,
   useCopyBanner,
 } from '@components/mesh/MeshChrome';
 import { useMesh } from '@components/mesh/MeshContext';
 import { TacticalMap } from '@components/mesh/TacticalMap';
-import { ACCENT, CANVAS, INK, LINE, SAFE, SLATE, SOS, SURFACE } from '@components/mesh/theme';
+import { ACCENT, CANVAS, INK, LINE, SAFE, SOS, SURFACE } from '@components/mesh/theme';
+import { SCREEN_DEMO_SAMPLES } from '@/lib/mock-data';
 
-const STEPS = ['Peer Scan', 'Vector Route', 'Queue Packet'] as const;
+const STEPS = [
+  'Loading Pre-Cached Offline Map',
+  'Scanning BLE / Wi-Fi Direct Peers',
+  'Calculating Nearest Cell Tower Vector',
+] as const;
 
 export default function TacticalRadarScreen() {
   const mesh = useMesh();
@@ -23,6 +28,14 @@ export default function TacticalRadarScreen() {
     mesh.isBusy &&
     (mesh.busyKind === 'sos' || mesh.busyKind === 'scenario' || mesh.busyKind === 'scan');
 
+  if (showSkeleton) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <RadarSkeleton steps={STEPS} activeIndex={mesh.loadingStepIndex} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.body}>
@@ -31,6 +44,7 @@ export default function TacticalRadarScreen() {
             message={mesh.errorMessage}
             disabled={mesh.isBusy}
             onRetry={mesh.retryLast}
+            onDismiss={mesh.dismissError}
           />
         ) : null}
         {clipboard.banner}
@@ -58,38 +72,36 @@ export default function TacticalRadarScreen() {
             </View>
           </View>
 
-          {!mesh.discovered && !showSkeleton ? (
+          {!mesh.discovered ? (
             <View style={styles.overlay}>
               <DemoChips
+                samples={SCREEN_DEMO_SAMPLES.radar}
                 disabled={mesh.isBusy}
                 onSelect={(sample) => mesh.applyScenario(sample.id)}
               />
             </View>
           ) : null}
-
-          {showSkeleton ? (
-            <View style={styles.overlay}>
-              <SkeletonBlock steps={STEPS} activeIndex={mesh.loadingStepIndex} />
-            </View>
-          ) : null}
         </View>
 
         {mesh.discovered && mesh.telemetry ? (
-          <TelemetryBar
-            latencyMs={mesh.telemetry.latencyMs}
-            confidence={mesh.telemetry.confidence}
-            source={mesh.telemetry.source}
-            action={mesh.telemetry.action}
-          />
+          <TelemetryBar telemetry={mesh.telemetry} />
         ) : null}
 
         {mesh.discovered && latestSos ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Copy SOS packet"
+            accessibilityLabel="Copy SOS JSON packet"
             disabled={mesh.isBusy}
             onPress={() => {
-              void clipboard.copy(JSON.stringify(latestSos, null, 2));
+              const payload = {
+                packet_id: latestSos.packet_id,
+                lat: latestSos.lat,
+                lng: latestSos.lng,
+                timestamp: latestSos.timestamp,
+                hop_count: latestSos.hop_count,
+                status: latestSos.status,
+              };
+              void clipboard.copy(JSON.stringify(payload, null, 2));
             }}
             style={({ pressed }) => [
               styles.copyButton,
@@ -97,7 +109,7 @@ export default function TacticalRadarScreen() {
               pressed ? styles.pressed : null,
             ]}
           >
-            <Text style={styles.copyText}>Copy SOS Packet</Text>
+            <Text style={styles.copyText}>Copy SOS JSON Packet</Text>
           </Pressable>
         ) : null}
       </View>
@@ -160,7 +172,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 10,
     left: 10,
-    right: 10,
+    right: 66,
   },
   pill: {
     alignSelf: 'flex-start',
@@ -274,6 +286,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   pressed: {
-    opacity: 0.86,
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
 });

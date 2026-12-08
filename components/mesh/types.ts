@@ -32,6 +32,9 @@ export interface MeshTelemetry {
   confidence: number;
   source: string;
   action: string;
+  hopSummary: string;
+  towerSummary: string;
+  uplinkMs?: number;
 }
 
 export type NodeRole = 'Distress Node' | 'Relay Node' | 'Tower Gateway';

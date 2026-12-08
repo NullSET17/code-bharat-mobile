@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import React, {
   createContext,
   useCallback,
@@ -30,6 +29,7 @@ import {
   nearestOperationalTower,
   type RouteStop,
 } from './geo';
+import { triggerLightHaptic, triggerNoticeHaptic } from './haptics';
 import {
   DistressPacketSchema,
   type CommandSurvivor,
@@ -43,6 +43,13 @@ const AUTO_PULSE_MS = 12_000;
 const WORK_MS = 680;
 
 type BusyKind = 'scan' | 'sos' | 'relay' | 'dispatch' | 'scenario' | null;
+
+type RetryAction =
+  | { kind: 'sos' }
+  | { kind: 'relay' }
+  | { kind: 'dispatch'; packetId: string }
+  | { kind: 'scenario'; sampleId: string }
+  | null;
 
 interface MeshContextValue {
   user: GeoCoord;
@@ -90,23 +97,15 @@ function wait(ms: number): Promise<void> {
 }
 
 async function haptic(type: 'tap' | 'chip' | 'success' | 'warn'): Promise<void> {
-  try {
-    if (type === 'chip') {
-      await Haptics.selectionAsync();
-      return;
-    }
-    if (type === 'success') {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      return;
-    }
-    if (type === 'warn') {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      return;
-    }
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  } catch {
-    // Haptics are unavailable on web and some simulators.
+  if (type === 'success') {
+    await triggerNoticeHaptic('success');
+    return;
   }
+  if (type === 'warn') {
+    await triggerNoticeHaptic('warning');
+    return;
+  }
+  await triggerLightHaptic();
 }
 
 function deriveRole(
@@ -145,7 +144,7 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
   const peersRef = useRef(peers);
   const packetsRef = useRef(packets);
   const safeRef = useRef(safeZones);
-  const retryRef = useRef<(() => void) | null>(null);
+  const retryTargetRef = useRef<RetryAction>(null);
 
   useEffect(() => {
     userRef.current = user;
@@ -162,7 +161,6 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isBusy) {
-      setLoadingStepIndex(0);
       return;
     }
     const timer = setInterval(() => {
@@ -174,12 +172,22 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
   }, [isBusy]);
 
   const finishTelemetry = useCallback(
-    (started: number, confidence: number, action: string) => {
+    (started: number, confidence: number, action: string, uplinkMs?: number) => {
+      const origin = userRef.current;
+      const liveRoute = buildRelayRoute(origin, peersRef.current);
+      const hopTotal = Math.max(1, liveRoute.length - 1);
+      const latestHop = packetsRef.current[0]?.hop_count ?? 0;
+      const tower = nearestOperationalTower(origin);
+      const dist = tower ? formatDistance(haversineMeters(origin, tower)) : '--';
+      const dir = tower ? compassLabel(bearingDegrees(origin, tower)) : '';
       setTelemetry({
         latencyMs: Math.max(1, Date.now() - started),
         confidence,
         source: 'OFFLINE-MESH',
         action,
+        hopSummary: `${latestHop}/${hopTotal}`,
+        towerSummary: `${dist} ${dir}`.trim(),
+        uplinkMs,
       });
     },
     []
@@ -187,6 +195,7 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
 
   const lock = useCallback((kind: BusyKind) => {
     busyRef.current = true;
+    setLoadingStepIndex(0);
     setIsBusy(true);
     setBusyKind(kind);
     setErrorMessage(null);
@@ -196,6 +205,7 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
     busyRef.current = false;
     setIsBusy(false);
     setBusyKind(null);
+    setLoadingStepIndex(0);
   }, []);
 
   const ingestPackets = useCallback((incoming: readonly DistressPacket[]) => {
@@ -239,14 +249,14 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
       if (!tower) {
         return {
           ok: false,
-          message: 'No operational tower is cached on this device.',
+          message: 'Tower Uplink Unreachable — Holding Packets in Offline Queue',
           uploaded: 0,
         };
       }
       if (livePeers.length === 0 && !isInsideOperationalTower(origin)) {
         return {
           ok: false,
-          message: 'No nearby peers detected. Scan the mesh, then relay again.',
+          message: 'BLE Peer Scan Timeout — Using Cached Mesh Topology',
           uploaded: 0,
         };
       }
@@ -260,13 +270,18 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
           return packet;
         }
         const hopCount = Math.min(hopCap, packet.hop_count + 1);
+        const currentStop = route[hopCount];
+        const reachedGateway =
+          inside ||
+          (currentStop != null &&
+            (currentStop.kind === 'tower' || isInsideOperationalTower(currentStop)));
         const advanced: DistressPacket = {
           ...packet,
           hop_count: hopCount,
           routeLabels: route.map((stop) => stop.label),
-          delivery: inside ? 'Uploaded to Rescue HQ' : 'Relaying Offline',
+          delivery: reachedGateway ? 'Uploaded to Rescue HQ' : 'Relaying Offline',
         };
-        if (inside) {
+        if (reachedGateway) {
           uploaded += 1;
         }
         return advanced;
@@ -274,14 +289,15 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
 
       setPackets(nextPackets);
       packetsRef.current = nextPackets;
-      if (inside) {
+      if (uploaded > 0) {
         ingestPackets(nextPackets);
       }
       if (manual) {
         finishTelemetry(
           Date.now(),
-          inside ? 0.97 : 0.9,
-          inside ? 'TOWER UPLINK' : 'RELAY PULSE'
+          uploaded > 0 ? 0.97 : 0.9,
+          uploaded > 0 ? 'TOWER UPLINK' : 'RELAY PULSE',
+          uploaded > 0 ? 42 : undefined
         );
       }
       return { ok: true, uploaded };
@@ -306,26 +322,24 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
       const started = Date.now();
       const outcome = applyRelay(false);
       if (outcome.ok) {
-        setTelemetry({
-          latencyMs: Math.max(1, Date.now() - started),
-          confidence: isInsideOperationalTower(userRef.current) ? 0.97 : 0.88,
-          source: 'OFFLINE-MESH',
-          action: 'AUTO PULSE',
-        });
+        finishTelemetry(
+          started,
+          isInsideOperationalTower(userRef.current) ? 0.97 : 0.88,
+          outcome.uploaded > 0 ? 'TOWER UPLINK' : 'AUTO PULSE',
+          outcome.uploaded > 0 ? 38 : undefined
+        );
       }
     }, AUTO_PULSE_MS);
     return () => {
       clearInterval(timer);
     };
-  }, [applyRelay, discovered]);
+  }, [applyRelay, discovered, finishTelemetry]);
 
   const broadcastSos = useCallback(() => {
     if (busyRef.current) {
       return;
     }
-    retryRef.current = () => {
-      broadcastSos();
-    };
+    retryTargetRef.current = { kind: 'sos' };
     lock('sos');
     void haptic('tap');
     const started = Date.now();
@@ -423,22 +437,24 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
     if (busyRef.current) {
       return;
     }
-    retryRef.current = () => {
-      relayPulse();
-    };
+    retryTargetRef.current = { kind: 'relay' };
     lock('relay');
     void haptic('tap');
     const started = Date.now();
     void wait(WORK_MS).then(() => {
       const outcome = applyRelay(false);
       if (!outcome.ok) {
-        setErrorMessage(outcome.message ?? 'Relay pulse failed. Tap Retry.');
+        setErrorMessage(
+          outcome.message ?? 'Tower Uplink Unreachable — Holding Packets in Offline Queue'
+        );
         void haptic('warn');
       } else {
+        const uplinked = outcome.uploaded > 0 || isInsideOperationalTower(userRef.current);
         finishTelemetry(
           started,
-          isInsideOperationalTower(userRef.current) ? 0.97 : 0.91,
-          outcome.uploaded > 0 ? 'TOWER UPLINK' : 'RELAY PULSE'
+          uplinked ? 0.97 : 0.91,
+          uplinked ? 'TOWER UPLINK' : 'RELAY PULSE',
+          uplinked ? 42 : undefined
         );
         void haptic('success');
       }
@@ -455,9 +471,7 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
       if (!target || target.status === 'RESCUE EN ROUTE') {
         return;
       }
-      retryRef.current = () => {
-        dispatchRescue(packetId);
-      };
+      retryTargetRef.current = { kind: 'dispatch', packetId };
       lock('dispatch');
       void haptic('tap');
       const started = Date.now();
@@ -495,9 +509,7 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
         setErrorMessage('That demo sample is not available offline.');
         return;
       }
-      retryRef.current = () => {
-        applyScenario(sampleId);
-      };
+      retryTargetRef.current = { kind: 'scenario', sampleId };
       lock('scenario');
       void haptic('chip');
       const started = Date.now();
@@ -534,6 +546,35 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
           safeRef.current = zones;
 
           let nextPackets = packetsRef.current;
+          if (scenario.seedPackets && scenario.seedPackets.length > 0) {
+            const seenIds = new Set(nextPackets.map((packet) => packet.packet_id));
+            const routeLabels = buildRelayRoute(scenario.user, nextPeers).map(
+              (stop) => stop.label
+            );
+            const seeded = scenario.seedPackets
+              .filter((spec) => !seenIds.has(spec.packet_id))
+              .map((spec) =>
+                DistressPacketSchema.parse({
+                  packet_id: spec.packet_id,
+                  kind: spec.kind,
+                  lat: spec.lat,
+                  lng: spec.lng,
+                  timestamp: new Date(Date.now() - spec.minutesAgo * 60_000).toISOString(),
+                  hop_count: spec.hop_count,
+                  status: spec.status,
+                  delivery: spec.delivery,
+                  dispatchAt:
+                    spec.dispatchMinutesAgo != null
+                      ? new Date(
+                          Date.now() - spec.dispatchMinutesAgo * 60_000
+                        ).toISOString()
+                      : undefined,
+                  routeLabels: spec.routeLabels ?? routeLabels,
+                })
+              );
+            nextPackets = [...seeded, ...nextPackets];
+          }
+
           if (scenario.seedSos) {
             const route = buildRelayRoute(scenario.user, nextPeers);
             const draft = DistressPacketSchema.parse({
@@ -585,18 +626,17 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
                   }
                 : packet
             );
-            packetsRef.current = nextPackets;
-            setPackets(nextPackets);
-            ingestPackets(nextPackets);
-          } else {
-            packetsRef.current = nextPackets;
-            setPackets(nextPackets);
           }
+
+          packetsRef.current = nextPackets;
+          setPackets(nextPackets);
+          ingestPackets(nextPackets);
 
           finishTelemetry(
             started,
             0.96,
-            scenario.becomeGateway ? 'GATEWAY SAMPLE' : 'DEMO SAMPLE'
+            scenario.becomeGateway ? 'GATEWAY SAMPLE' : 'DEMO SAMPLE',
+            scenario.becomeGateway ? 42 : undefined
           );
           void haptic('success');
         } catch {
@@ -614,13 +654,31 @@ export function MeshProvider({ children }: { children: React.ReactNode }) {
     if (busyRef.current) {
       return;
     }
-    const retry = retryRef.current;
-    if (!retry) {
+    const target = retryTargetRef.current;
+    if (!target) {
       setErrorMessage(null);
       return;
     }
-    retry();
-  }, []);
+    if (target.kind === 'sos') {
+      broadcastSos();
+      return;
+    }
+    if (target.kind === 'relay') {
+      if (peersRef.current.length === 0) {
+        const cached = [...SEED_PEERS];
+        peersRef.current = cached;
+        setPeers(cached);
+        setDiscovered(true);
+      }
+      relayPulse();
+      return;
+    }
+    if (target.kind === 'dispatch') {
+      dispatchRescue(target.packetId);
+      return;
+    }
+    applyScenario(target.sampleId);
+  }, [applyScenario, broadcastSos, dispatchRescue, relayPulse]);
 
   const dismissError = useCallback(() => {
     setErrorMessage(null);

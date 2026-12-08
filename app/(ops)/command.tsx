@@ -3,9 +3,9 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
+  CommandSkeleton,
   DemoChips,
   ErrorBanner,
-  SkeletonBlock,
   TelemetryBar,
   useCopyBanner,
 } from '@components/mesh/MeshChrome';
@@ -14,8 +14,13 @@ import { TacticalMap } from '@components/mesh/TacticalMap';
 import { formatGps } from '@components/mesh/geo';
 import { ACCENT, CANVAS, INK, LINE, MONO, SAFE, SLATE, SURFACE } from '@components/mesh/theme';
 import type { CommandSurvivor } from '@components/mesh/types';
+import { SCREEN_DEMO_SAMPLES } from '@/lib/mock-data';
 
-const STEPS = ['Dedupe', 'Plot Pins', 'Dispatch Queue'] as const;
+const STEPS = [
+  'Polling Tower Gateway Uplinks',
+  'Deduplicating packet_id Records',
+  'Plotting Master Tactical Map',
+] as const;
 
 export default function RescueCommandScreen() {
   const mesh = useMesh();
@@ -32,6 +37,14 @@ export default function RescueCommandScreen() {
     });
   }, [mesh.commandFeed]);
 
+  if (showSkeleton) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <CommandSkeleton steps={STEPS} activeIndex={mesh.loadingStepIndex} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.kpiRow}>
@@ -46,28 +59,25 @@ export default function RescueCommandScreen() {
             message={mesh.errorMessage}
             disabled={mesh.isBusy}
             onRetry={mesh.retryLast}
+            onDismiss={mesh.dismissError}
           />
         </View>
       ) : null}
 
-      <View style={styles.mapPane}>
-        <TacticalMap
-          user={mesh.user}
-          peers={mesh.peers}
-          safeZones={mesh.safeZones}
-          sosOrigin={null}
-          routeLabels={[]}
-          commandPins={feed}
-          pulsePeers={false}
-        />
-      </View>
+      <View style={styles.split}>
+        <View style={styles.mapPane}>
+          <TacticalMap
+            user={mesh.user}
+            peers={mesh.peers}
+            safeZones={mesh.safeZones}
+            sosOrigin={null}
+            routeLabels={[]}
+            commandPins={feed}
+            pulsePeers={false}
+          />
+        </View>
 
-      <View style={styles.feedPane}>
-        {showSkeleton ? (
-          <View style={styles.feedPad}>
-            <SkeletonBlock steps={STEPS} activeIndex={mesh.loadingStepIndex} />
-          </View>
-        ) : (
+        <View style={styles.feedPane}>
           <FlatList
             data={feed}
             keyExtractor={(item) => item.packet_id}
@@ -78,36 +88,13 @@ export default function RescueCommandScreen() {
                 <Text style={styles.helper}>
                   Sorted by SOS time. Pins appear after a tower gateway uplink.
                 </Text>
-                {mesh.telemetry ? (
-                  <TelemetryBar
-                    latencyMs={mesh.telemetry.latencyMs}
-                    confidence={mesh.telemetry.confidence}
-                    source={mesh.telemetry.source}
-                    action={mesh.telemetry.action}
-                  />
-                ) : null}
+                {mesh.telemetry ? <TelemetryBar telemetry={mesh.telemetry} /> : null}
                 {clipboard.banner}
-                {feed.length > 0 ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Copy survivor feed"
-                    disabled={mesh.isBusy}
-                    onPress={() => {
-                      void clipboard.copy(JSON.stringify(feed, null, 2));
-                    }}
-                    style={({ pressed }) => [
-                      styles.copyButton,
-                      mesh.isBusy ? styles.disabled : null,
-                      pressed ? styles.pressed : null,
-                    ]}
-                  >
-                    <Text style={styles.copyText}>Copy Feed</Text>
-                  </Pressable>
-                ) : null}
               </View>
             }
             ListEmptyComponent={
               <DemoChips
+                samples={SCREEN_DEMO_SAMPLES.command}
                 disabled={mesh.isBusy}
                 onSelect={(sample) => mesh.applyScenario(sample.id)}
               />
@@ -117,11 +104,15 @@ export default function RescueCommandScreen() {
               <SurvivorCard
                 survivor={item}
                 disabled={mesh.isBusy}
+                onCopy={() => {
+                  const text = `${item.packet_id} | ${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`;
+                  void clipboard.copy(text);
+                }}
                 onDispatch={() => mesh.dispatchRescue(item.packet_id)}
               />
             )}
           />
-        )}
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -139,10 +130,12 @@ function Kpi({ value, label }: { value: string; label: string }) {
 function SurvivorCard({
   survivor,
   disabled,
+  onCopy,
   onDispatch,
 }: {
   survivor: CommandSurvivor;
   disabled: boolean;
+  onCopy: () => void;
   onDispatch: () => void;
 }) {
   const assigned = survivor.status === 'RESCUE EN ROUTE';
@@ -157,22 +150,37 @@ function SurvivorCard({
         <Text style={styles.meta}>Dispatched {formatStamp(survivor.dispatchAt)}</Text>
       ) : null}
       <Text style={styles.packetId}>{survivor.packet_id}</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Dispatch rescue"
-        disabled={disabled || assigned}
-        onPress={onDispatch}
-        style={({ pressed }) => [
-          styles.dispatchButton,
-          assigned ? styles.dispatchDone : null,
-          disabled && !assigned ? styles.disabled : null,
-          pressed ? styles.pressed : null,
-        ]}
-      >
-        <Text style={styles.dispatchText}>
-          {assigned ? 'RESCUE EN ROUTE' : 'DISPATCH RESCUE'}
-        </Text>
-      </Pressable>
+      <View style={styles.cardActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Copy coordinates for ${survivor.packet_id}`}
+          disabled={disabled}
+          onPress={onCopy}
+          style={({ pressed }) => [
+            styles.copyButton,
+            disabled ? styles.disabled : null,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Text style={styles.copyText}>Copy GPS</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dispatch rescue"
+          disabled={disabled || assigned}
+          onPress={onDispatch}
+          style={({ pressed }) => [
+            styles.dispatchButton,
+            assigned ? styles.dispatchDone : null,
+            disabled && !assigned ? styles.disabled : null,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Text style={styles.dispatchText}>
+            {assigned ? 'RESCUE EN ROUTE' : 'DISPATCH RESCUE'}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -222,17 +230,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 8,
   },
+  split: {
+    flex: 1,
+  },
   mapPane: {
-    flex: 13,
+    flex: 65,
     paddingHorizontal: 12,
     paddingTop: 8,
   },
   feedPane: {
-    flex: 10,
+    flex: 35,
     paddingTop: 8,
-  },
-  feedPad: {
-    paddingHorizontal: 12,
   },
   feedContent: {
     paddingHorizontal: 12,
@@ -270,7 +278,7 @@ const styles = StyleSheet.create({
   },
   gps: {
     fontFamily: MONO,
-    fontSize: 13,
+    fontSize: 14,
     color: INK,
   },
   meta: {
@@ -282,14 +290,36 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: SLATE,
   },
-  dispatchButton: {
+  cardActions: {
     marginTop: 8,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  copyButton: {
+    minHeight: 48,
+    minWidth: 96,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: SURFACE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  copyText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: ACCENT,
+  },
+  dispatchButton: {
+    flex: 1,
     minHeight: 48,
     minWidth: 48,
     borderRadius: 12,
     backgroundColor: ACCENT,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 12,
   },
   dispatchDone: {
     backgroundColor: SAFE,
@@ -299,24 +329,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: SURFACE,
   },
-  copyButton: {
-    minHeight: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: SURFACE,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  copyText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: ACCENT,
-  },
   disabled: {
     opacity: 0.55,
   },
   pressed: {
-    opacity: 0.86,
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
 });

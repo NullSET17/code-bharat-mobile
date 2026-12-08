@@ -1,8 +1,8 @@
-import * as Haptics from 'expo-haptics';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { triggerLightHaptic } from './haptics';
 import { ACCENT, CANVAS, INK, LINE, MUTED, SURFACE } from './theme';
 
 const LABELS: Record<string, string> = {
@@ -33,11 +33,12 @@ export function OpsNav({ state, onSelect }: OpsNavProps) {
             accessibilityRole="button"
             accessibilityLabel={label}
             accessibilityState={{ selected: active }}
+            hitSlop={4}
             onPress={() => {
               if (active) {
                 return;
               }
-              void Haptics.selectionAsync().catch(() => {});
+              void triggerLightHaptic();
               onSelect(route.key);
             }}
             style={({ pressed }) => [
@@ -88,6 +89,7 @@ const styles = StyleSheet.create({
     color: INK,
   },
   pressed: {
-    opacity: 0.85,
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
 });

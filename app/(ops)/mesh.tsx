@@ -5,16 +5,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   DemoChips,
   ErrorBanner,
-  SkeletonBlock,
+  MeshSkeleton,
   TelemetryBar,
   useCopyBanner,
 } from '@components/mesh/MeshChrome';
 import { useMesh } from '@components/mesh/MeshContext';
-import { formatGps } from '@components/mesh/geo';
+import { formatDistance, formatGps, haversineMeters, nearestOperationalTower } from '@components/mesh/geo';
 import { ACCENT, CANVAS, INK, LINE, MONO, MUTED, SLATE, SURFACE } from '@components/mesh/theme';
 import type { DistressPacket } from '@components/mesh/types';
+import { SCREEN_DEMO_SAMPLES } from '@/lib/mock-data';
 
-const STEPS = ['Range Check', 'Hop Select', 'Relay Pulse'] as const;
+const STEPS = [
+  'Reading Local Offline Packet Queue',
+  'Evaluating Shortest Tower Vector',
+  'Syncing Multi-Hop Chain',
+] as const;
 
 export default function MeshRelayScreen() {
   const mesh = useMesh();
@@ -27,6 +32,14 @@ export default function MeshRelayScreen() {
         ? 'ACTIVE'
         : 'IDLE';
 
+  if (showSkeleton) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <MeshSkeleton steps={STEPS} activeIndex={mesh.loadingStepIndex} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.headerBlock}>
@@ -35,6 +48,7 @@ export default function MeshRelayScreen() {
             message={mesh.errorMessage}
             disabled={mesh.isBusy}
             onRetry={mesh.retryLast}
+            onDismiss={mesh.dismissError}
           />
         ) : null}
 
@@ -60,23 +74,32 @@ export default function MeshRelayScreen() {
             pressed ? styles.pressed : null,
           ]}
         >
-          <Text style={styles.pulseText}>
-            {mesh.isBusy && mesh.busyKind === 'relay' ? 'PULSING...' : 'SYNC & RELAY PULSE'}
-          </Text>
+          <Text style={styles.pulseText}>SYNC & RELAY PULSE</Text>
         </Pressable>
       </View>
 
       <View style={styles.hopPane}>
         <Text style={styles.sectionLabel}>Hop chain</Text>
-        {showSkeleton ? (
-          <SkeletonBlock steps={STEPS} activeIndex={mesh.loadingStepIndex} />
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.hopRow}
-          >
-            {mesh.route.map((stop, index) => (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.hopRow}
+        >
+          {mesh.route.map((stop, index) => {
+            const latestPacket = mesh.packets[0];
+            const isCurrentHop =
+              latestPacket != null &&
+              (latestPacket.delivery === 'Uploaded to Rescue HQ'
+                ? stop.kind === 'tower'
+                : index === latestPacket.hop_count);
+            const tower = nearestOperationalTower(mesh.user);
+            const hopMeta =
+              stop.kind === 'tower'
+                ? 'UPLINK'
+                : tower
+                  ? formatDistance(haversineMeters(stop, tower))
+                  : '--';
+            return (
               <View key={stop.key} style={styles.hopItem}>
                 {index > 0 ? <Text style={styles.arrow}>→</Text> : null}
                 <View
@@ -84,14 +107,16 @@ export default function MeshRelayScreen() {
                     styles.hopNode,
                     stop.kind === 'tower' ? styles.hopTower : null,
                     stop.kind === 'self' ? styles.hopSelf : null,
+                    isCurrentHop ? styles.hopCurrent : null,
                   ]}
                 >
                   <Text style={styles.hopNodeText}>{stop.label}</Text>
+                  <Text style={styles.hopNodeMeta}>{hopMeta}</Text>
                 </View>
               </View>
-            ))}
-          </ScrollView>
-        )}
+            );
+          })}
+        </ScrollView>
       </View>
 
       <FlatList
@@ -102,22 +127,23 @@ export default function MeshRelayScreen() {
         ListHeaderComponent={
           <View style={styles.listHeader}>
             <Text style={styles.sectionLabel}>Local offline packet queue</Text>
-            {mesh.telemetry ? (
-              <TelemetryBar
-                latencyMs={mesh.telemetry.latencyMs}
-                confidence={mesh.telemetry.confidence}
-                source={mesh.telemetry.source}
-                action={mesh.telemetry.action}
-              />
-            ) : null}
+            {mesh.telemetry ? <TelemetryBar telemetry={mesh.telemetry} /> : null}
             {clipboard.banner}
             {mesh.packets.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Copy packet queue"
+                accessibilityLabel="Copy packet queue JSON"
                 disabled={mesh.isBusy}
                 onPress={() => {
-                  void clipboard.copy(JSON.stringify(mesh.packets, null, 2));
+                  const exportQueue = mesh.packets.map((packet) => ({
+                    packet_id: packet.packet_id,
+                    lat: packet.lat,
+                    lng: packet.lng,
+                    timestamp: packet.timestamp,
+                    hop_count: packet.hop_count,
+                    status: packet.status,
+                  }));
+                  void clipboard.copy(JSON.stringify(exportQueue, null, 2));
                 }}
                 style={({ pressed }) => [
                   styles.copyButton,
@@ -125,29 +151,50 @@ export default function MeshRelayScreen() {
                   pressed ? styles.pressed : null,
                 ]}
               >
-                <Text style={styles.copyText}>Copy Queue</Text>
+                <Text style={styles.copyText}>Copy Queue JSON</Text>
               </Pressable>
             ) : null}
           </View>
         }
         ListEmptyComponent={
-          showSkeleton ? (
-            <View />
-          ) : (
-            <DemoChips
-              disabled={mesh.isBusy}
-              onSelect={(sample) => mesh.applyScenario(sample.id)}
-            />
-          )
+          <DemoChips
+            samples={SCREEN_DEMO_SAMPLES.mesh}
+            disabled={mesh.isBusy}
+            onSelect={(sample) => mesh.applyScenario(sample.id)}
+          />
         }
-        renderItem={({ item }) => <PacketRow packet={item} />}
+        renderItem={({ item }) => (
+          <PacketRow
+            packet={item}
+            disabled={mesh.isBusy}
+            onCopy={() => {
+              const payload = {
+                packet_id: item.packet_id,
+                lat: item.lat,
+                lng: item.lng,
+                timestamp: item.timestamp,
+                hop_count: item.hop_count,
+                status: item.status,
+              };
+              void clipboard.copy(JSON.stringify(payload, null, 2));
+            }}
+          />
+        )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
       />
     </SafeAreaView>
   );
 }
 
-function PacketRow({ packet }: { packet: DistressPacket }) {
+function PacketRow({
+  packet,
+  disabled,
+  onCopy,
+}: {
+  packet: DistressPacket;
+  disabled: boolean;
+  onCopy: () => void;
+}) {
   const uploaded = packet.delivery === 'Uploaded to Rescue HQ';
   return (
     <View style={styles.card}>
@@ -162,6 +209,19 @@ function PacketRow({ packet }: { packet: DistressPacket }) {
       <Text style={styles.body}>
         Hop count {packet.hop_count} · {packet.status}
       </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Copy packet ${packet.packet_id}`}
+        disabled={disabled}
+        onPress={onCopy}
+        style={({ pressed }) => [
+          styles.copyButton,
+          disabled ? styles.disabled : null,
+          pressed ? styles.pressed : null,
+        ]}
+      >
+        <Text style={styles.copyText}>Copy Packet JSON</Text>
+      </Pressable>
     </View>
   );
 }
@@ -269,6 +329,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   hopSelf: {
     borderColor: INK,
@@ -277,10 +338,19 @@ const styles = StyleSheet.create({
     borderColor: ACCENT,
     backgroundColor: '#EFF6FF',
   },
+  hopCurrent: {
+    borderWidth: 2,
+    borderColor: ACCENT,
+  },
   hopNodeText: {
     fontSize: 15,
     fontWeight: '700',
     color: INK,
+  },
+  hopNodeMeta: {
+    fontFamily: MONO,
+    fontSize: 11,
+    color: SLATE,
   },
   list: {
     flex: 1,
@@ -343,6 +413,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   pressed: {
-    opacity: 0.86,
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
 });
