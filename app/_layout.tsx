@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ErrorBoundary } from '@components/ErrorBoundary';
+import { MeshProvider } from '@components/mesh/MeshContext';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -22,13 +23,15 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ErrorBoundary key={sessionKey} onReset={handleReset}>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: '#F8FAFC' },
-          }}
-        />
+        <MeshProvider>
+          <StatusBar style="dark" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: '#F8FAFC' },
+            }}
+          />
+        </MeshProvider>
       </ErrorBoundary>
     </SafeAreaProvider>
   );
