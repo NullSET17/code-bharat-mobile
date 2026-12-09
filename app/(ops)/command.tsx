@@ -206,6 +206,7 @@ const styles = StyleSheet.create({
   },
   kpi: {
     flex: 1,
+    minWidth: 0,
     minHeight: 72,
     backgroundColor: SURFACE,
     borderRadius: 14,
@@ -293,6 +294,7 @@ const styles = StyleSheet.create({
   cardActions: {
     marginTop: 8,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   copyButton: {

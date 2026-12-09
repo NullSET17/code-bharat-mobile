@@ -508,6 +508,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   telemetryBadge: {
+    maxWidth: '100%',
     borderRadius: 8,
     backgroundColor: SURFACE,
     borderWidth: 1,
@@ -516,6 +517,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   telemetryText: {
+    flexShrink: 1,
     fontFamily: MONO,
     fontSize: 11,
     fontWeight: '700',
@@ -544,6 +546,7 @@ const styles = StyleSheet.create({
   },
   errorActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   retryButton: {

@@ -261,6 +261,7 @@ const styles = StyleSheet.create({
     color: SLATE,
   },
   cardLabel: {
+    flexShrink: 1,
     fontSize: 16,
     fontWeight: '800',
     color: INK,
@@ -369,6 +370,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
