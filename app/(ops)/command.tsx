@@ -1,5 +1,12 @@
 import React, { useMemo } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -12,7 +19,21 @@ import {
 import { useMesh } from '@components/mesh/MeshContext';
 import { TacticalMap } from '@components/mesh/TacticalMap';
 import { formatGps } from '@components/mesh/geo';
-import { ACCENT, CANVAS, INK, LINE, MONO, SAFE, SLATE, SURFACE } from '@components/mesh/theme';
+import {
+  ACCENT,
+  CANVAS,
+  GLASS,
+  INK,
+  LINE,
+  LINE_STRONG,
+  MONO,
+  MUTED,
+  SAFE,
+  SLATE,
+  SOS,
+  SURFACE,
+  WARN,
+} from '@components/mesh/theme';
 import type { CommandSurvivor } from '@components/mesh/types';
 import { SCREEN_DEMO_SAMPLES } from '@/lib/mock-data';
 
@@ -25,6 +46,9 @@ const STEPS = [
 export default function RescueCommandScreen() {
   const mesh = useMesh();
   const clipboard = useCopyBanner();
+  const { width } = useWindowDimensions();
+  const wide = width >= 768;
+
   const showSkeleton =
     mesh.isBusy && (mesh.busyKind === 'dispatch' || mesh.busyKind === 'scenario');
 
@@ -39,18 +63,26 @@ export default function RescueCommandScreen() {
 
   if (showSkeleton) {
     return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
+      <SafeAreaView style={styles.safe} edges={['bottom']}>
         <CommandSkeleton steps={STEPS} activeIndex={mesh.loadingStepIndex} />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['bottom']}>
       <View style={styles.kpiRow}>
-        <Kpi value={String(feed.length)} label="Total SOS Survivors" />
-        <Kpi value={String(mesh.safeZones.length)} label="Active Safe Zones" />
-        <Kpi value={String(mesh.gatewayCount)} label="Active Tower Gateways" />
+        <Kpi value={String(feed.length)} label="Total SOS Survivors" accent={SOS} />
+        <Kpi
+          value={String(mesh.safeZones.length)}
+          label="Active Safe Zones"
+          accent={SAFE}
+        />
+        <Kpi
+          value={String(mesh.gatewayCount)}
+          label="Active Tower Gateways"
+          accent={ACCENT}
+        />
       </View>
 
       {mesh.errorMessage ? (
@@ -64,8 +96,8 @@ export default function RescueCommandScreen() {
         </View>
       ) : null}
 
-      <View style={styles.split}>
-        <View style={styles.mapPane}>
+      <View style={[styles.split, wide ? styles.splitWide : null]}>
+        <View style={wide ? styles.mapPaneWide : styles.mapPane}>
           <TacticalMap
             user={mesh.user}
             peers={mesh.peers}
@@ -77,16 +109,16 @@ export default function RescueCommandScreen() {
           />
         </View>
 
-        <View style={styles.feedPane}>
+        <View style={wide ? styles.feedPaneWide : styles.feedPane}>
           <FlatList
             data={feed}
             keyExtractor={(item) => item.packet_id}
             contentContainerStyle={styles.feedContent}
             ListHeaderComponent={
               <View style={styles.feedHeader}>
-                <Text style={styles.sectionLabel}>Survivor dispatch feed</Text>
+                <Text style={styles.sectionLabel}>Survivor Dispatch Feed</Text>
                 <Text style={styles.helper}>
-                  Sorted by SOS time. Pins appear after a tower gateway uplink.
+                  Prioritized by unassigned SOS & hop telemetry.
                 </Text>
                 {mesh.telemetry ? <TelemetryBar telemetry={mesh.telemetry} /> : null}
                 {clipboard.banner}
@@ -118,11 +150,21 @@ export default function RescueCommandScreen() {
   );
 }
 
-function Kpi({ value, label }: { value: string; label: string }) {
+function Kpi({
+  value,
+  label,
+  accent,
+}: {
+  value: string;
+  label: string;
+  accent: string;
+}) {
   return (
     <View style={styles.kpi}>
-      <Text style={styles.kpiValue}>{value}</Text>
-      <Text style={styles.kpiLabel}>{label}</Text>
+      <Text style={[styles.kpiValue, { color: accent }]}>{value}</Text>
+      <Text style={styles.kpiLabel} numberOfLines={2}>
+        {label}
+      </Text>
     </View>
   );
 }
@@ -141,15 +183,31 @@ function SurvivorCard({
   const assigned = survivor.status === 'RESCUE EN ROUTE';
   return (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>{survivor.status}</Text>
+      <View style={styles.cardTopRow}>
+        <View
+          style={[
+            styles.statusDot,
+            { backgroundColor: assigned ? SAFE : SOS },
+          ]}
+        />
+        <Text
+          style={[
+            styles.cardTitle,
+            { color: assigned ? SAFE : SOS },
+          ]}
+        >
+          {survivor.status}
+        </Text>
+        <Text style={styles.hopBadge}>HOPS {survivor.hop_count}</Text>
+      </View>
+
       <Text style={styles.gps}>{formatGps(survivor)}</Text>
       <Text style={styles.meta}>
-        Hops {survivor.hop_count} · {formatStamp(survivor.timestamp)}
+        {formatStamp(survivor.timestamp)}
+        {survivor.dispatchAt ? ` · Dispatched ${formatStamp(survivor.dispatchAt)}` : ''}
       </Text>
-      {survivor.dispatchAt ? (
-        <Text style={styles.meta}>Dispatched {formatStamp(survivor.dispatchAt)}</Text>
-      ) : null}
       <Text style={styles.packetId}>{survivor.packet_id}</Text>
+
       <View style={styles.cardActions}>
         <Pressable
           accessibilityRole="button"
@@ -176,7 +234,12 @@ function SurvivorCard({
             pressed ? styles.pressed : null,
           ]}
         >
-          <Text style={styles.dispatchText}>
+          <Text
+            style={[
+              styles.dispatchText,
+              assigned ? styles.dispatchDoneText : null,
+            ]}
+          >
             {assigned ? 'RESCUE EN ROUTE' : 'DISPATCH RESCUE'}
           </Text>
         </Pressable>
@@ -190,7 +253,7 @@ function formatStamp(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString();
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 const styles = StyleSheet.create({
@@ -202,30 +265,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
   },
   kpi: {
     flex: 1,
     minWidth: 0,
-    minHeight: 72,
-    backgroundColor: SURFACE,
+    minHeight: 70,
+    backgroundColor: GLASS,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: LINE,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 8,
+    justifyContent: 'center',
     gap: 2,
   },
   kpiValue: {
+    fontFamily: MONO,
     fontSize: 22,
     fontWeight: '800',
-    color: ACCENT,
   },
   kpiLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: SLATE,
-    lineHeight: 16,
+    color: MUTED,
+    lineHeight: 15,
   },
   bannerPad: {
     paddingHorizontal: 12,
@@ -234,21 +298,34 @@ const styles = StyleSheet.create({
   split: {
     flex: 1,
   },
+  splitWide: {
+    flexDirection: 'row',
+  },
   mapPane: {
-    flex: 65,
+    flex: 55,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
+  },
+  mapPaneWide: {
+    flex: 60,
+    paddingLeft: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
   },
   feedPane: {
-    flex: 35,
+    flex: 45,
     paddingTop: 8,
+  },
+  feedPaneWide: {
+    flex: 40,
+    paddingTop: 10,
   },
   feedContent: {
     paddingHorizontal: 12,
     paddingBottom: 16,
   },
   feedHeader: {
-    gap: 8,
+    gap: 6,
     marginBottom: 8,
   },
   sectionLabel: {
@@ -258,24 +335,46 @@ const styles = StyleSheet.create({
   },
   helper: {
     fontSize: 15,
-    lineHeight: 21,
+    lineHeight: 20,
     color: SLATE,
   },
   separator: {
     height: 8,
   },
   card: {
-    backgroundColor: SURFACE,
-    borderRadius: 16,
+    backgroundColor: GLASS,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: LINE,
     padding: 14,
     gap: 4,
   },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
   cardTitle: {
-    fontSize: 16,
+    flex: 1,
+    fontFamily: MONO,
+    fontSize: 13,
     fontWeight: '800',
-    color: INK,
+  },
+  hopBadge: {
+    fontFamily: MONO,
+    fontSize: 11,
+    fontWeight: '700',
+    color: WARN,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderRadius: 999,
+    overflow: 'hidden',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   gps: {
     fontFamily: MONO,
@@ -289,7 +388,7 @@ const styles = StyleSheet.create({
   packetId: {
     fontFamily: MONO,
     fontSize: 12,
-    color: SLATE,
+    color: MUTED,
   },
   cardActions: {
     marginTop: 8,
@@ -302,7 +401,7 @@ const styles = StyleSheet.create({
     minWidth: 96,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: LINE_STRONG,
     backgroundColor: SURFACE,
     alignItems: 'center',
     justifyContent: 'center',
@@ -324,18 +423,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   dispatchDone: {
-    backgroundColor: SAFE,
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+    borderWidth: 1,
+    borderColor: SAFE,
   },
   dispatchText: {
     fontSize: 15,
     fontWeight: '800',
-    color: SURFACE,
+    color: CANVAS,
+  },
+  dispatchDoneText: {
+    color: SAFE,
   },
   disabled: {
     opacity: 0.55,
   },
   pressed: {
-    opacity: 0.88,
+    opacity: 0.85,
     transform: [{ scale: 0.97 }],
   },
 });

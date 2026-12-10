@@ -1,5 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  PanResponder,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import {
   CACHED_ROADS,
@@ -23,7 +31,20 @@ import {
   projectUnclamped,
 } from './geo';
 import { triggerLightHaptic } from './haptics';
-import { ACCENT, INK, LINE, MONO, SAFE, SLATE, SOS, SURFACE } from './theme';
+import {
+  ACCENT,
+  GLASS_STRONG,
+  INK,
+  LINE,
+  LINE_STRONG,
+  MAP_WASH,
+  MONO,
+  MUTED,
+  SAFE,
+  SLATE,
+  SOS,
+  WARN,
+} from './theme';
 import type { CommandSurvivor, SafeMarker } from './types';
 
 interface TacticalMapProps {
@@ -34,6 +55,8 @@ interface TacticalMapProps {
   routeLabels: readonly string[];
   commandPins: readonly CommandSurvivor[];
   pulsePeers: boolean;
+  fullBleed?: boolean;
+  popupBottomOffset?: number;
 }
 
 interface Size {
@@ -41,10 +64,16 @@ interface Size {
   height: number;
 }
 
+interface Offset {
+  x: number;
+  y: number;
+}
+
 interface SelectedFeature {
   title: string;
   detail: string;
   coords: string;
+  accentColor: string;
 }
 
 export function TacticalMap({
@@ -55,51 +84,94 @@ export function TacticalMap({
   routeLabels,
   commandPins,
   pulsePeers,
+  fullBleed = false,
+  popupBottomOffset = 12,
 }: TacticalMapProps) {
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [zoom, setZoom] = useState<number>(1);
+  const [panOffset, setPanOffset] = useState<Offset>({ x: 0, y: 0 });
   const [selected, setSelected] = useState<SelectedFeature | null>(null);
 
+  const panStartRef = useRef<Offset>({ x: 0, y: 0 });
+  const panCurrentRef = useRef<Offset>({ x: 0, y: 0 });
+  panCurrentRef.current = panOffset;
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) =>
+          Math.abs(gesture.dx) > 6 || Math.abs(gesture.dy) > 6,
+        onPanResponderGrant: () => {
+          panStartRef.current = panCurrentRef.current;
+        },
+        onPanResponderMove: (_evt, gesture) => {
+          const maxShift = 180;
+          setPanOffset({
+            x: Math.max(-maxShift, Math.min(maxShift, panStartRef.current.x + gesture.dx)),
+            y: Math.max(-maxShift, Math.min(maxShift, panStartRef.current.y + gesture.dy)),
+          });
+        },
+      }),
+    []
+  );
+
   const center = zoom > 1 ? user : undefined;
+  const applyPan = (pt: { x: number; y: number }) => ({
+    x: pt.x + panOffset.x,
+    y: pt.y + panOffset.y,
+  });
+
   const project = (point: GeoCoord) =>
-    projectToMap(point, size.width, size.height, center, zoom);
+    applyPan(projectToMap(point, size.width, size.height, center, zoom));
   const projectRaw = (point: GeoCoord) =>
-    projectUnclamped(point, size.width, size.height, center, zoom);
+    applyPan(projectUnclamped(point, size.width, size.height, center, zoom));
 
   const ringScale = size.width > 0 ? size.width / boundsWidthMeters(zoom) : 0;
 
   const liveTrail = useMemo(
     () =>
-      resolveTrail(routeLabels, sosOrigin ?? user, peers).map((point) =>
-        projectToMap(point, size.width, size.height, center, zoom)
-      ),
-    [center, peers, routeLabels, size.height, size.width, sosOrigin, user, zoom]
+      resolveTrail(routeLabels, sosOrigin ?? user, peers).map((point) => {
+        const projected = projectToMap(point, size.width, size.height, center, zoom);
+        return { x: projected.x + panOffset.x, y: projected.y + panOffset.y };
+      }),
+    [center, panOffset.x, panOffset.y, peers, routeLabels, size.height, size.width, sosOrigin, user, zoom]
   );
 
-  const inspectPoint = (title: string, badge: string, point: GeoCoord) => {
+  const inspectPoint = (
+    title: string,
+    badge: string,
+    point: GeoCoord,
+    accentColor: string
+  ) => {
     void triggerLightHaptic();
     const dist = formatDistance(haversineMeters(user, point));
     const dir = compassLabel(bearingDegrees(user, point));
     setSelected({
       title,
-      detail: `${badge} · ${dist} ${dir} from you`,
+      detail: `${badge} · ${dist} ${dir}`,
       coords: formatGps(point),
+      accentColor,
     });
   };
 
   const adjustZoom = (delta: number) => {
     void triggerLightHaptic();
-    setZoom((prev) => {
-      if (delta === 0) {
-        return 1;
-      }
-      return Math.min(2.2, Math.max(1, Number((prev + delta).toFixed(1))));
-    });
+    if (delta === 0) {
+      setZoom(1);
+      setPanOffset({ x: 0, y: 0 });
+      return;
+    }
+    setZoom((prev) =>
+      Math.min(3.0, Math.max(1, Number((prev + delta).toFixed(1))))
+    );
   };
+
+  const isPannedOrZoomed = zoom > 1 || panOffset.x !== 0 || panOffset.y !== 0;
 
   return (
     <View
-      style={styles.map}
+      {...panResponder.panHandlers}
+      style={[styles.map, fullBleed ? styles.mapFullBleed : null]}
       onLayout={(event) => {
         const { width, height } = event.nativeEvent.layout;
         setSize({ width, height });
@@ -139,11 +211,7 @@ export function TacticalMap({
                     top: point.y - height / 2,
                   },
                 ]}
-              >
-                <Text style={styles.floodLabel} numberOfLines={1}>
-                  {zone.label}
-                </Text>
-              </View>
+              />
             );
           })}
 
@@ -165,7 +233,7 @@ export function TacticalMap({
                   {
                     width: length,
                     left: midX - length / 2,
-                    top: midY - 2,
+                    top: midY - 1.5,
                     transform: [{ rotate: `${angle}deg` }],
                   },
                 ]}
@@ -173,9 +241,10 @@ export function TacticalMap({
             );
           })}
 
+          {/* Subtle Cell Tower Rings: weight 1, dashed, 0.35 border opacity, 0.04 fill */}
           {CELL_TOWERS.map((tower) => {
             const point = project(tower);
-            const diameter = Math.max(36, tower.radiusM * 2 * ringScale);
+            const diameter = Math.max(40, tower.radiusM * 2 * ringScale);
             return (
               <View
                 key={tower.id}
@@ -187,11 +256,12 @@ export function TacticalMap({
                     height: diameter,
                     left: point.x - diameter / 2,
                     top: point.y - diameter / 2,
-                    borderColor: tower.operational ? ACCENT : '#94A3B8',
-                    borderStyle: tower.operational ? 'solid' : 'dashed',
+                    borderColor: tower.operational
+                      ? 'rgba(6, 182, 212, 0.35)'
+                      : 'rgba(148, 163, 184, 0.2)',
                     backgroundColor: tower.operational
-                      ? 'rgba(37, 99, 235, 0.06)'
-                      : 'rgba(148, 163, 184, 0.05)',
+                      ? 'rgba(6, 182, 212, 0.04)'
+                      : 'rgba(148, 163, 184, 0.02)',
                   },
                 ]}
               />
@@ -204,47 +274,42 @@ export function TacticalMap({
             const trail = resolveTrail(pin.routeLabels, pin, SEED_PEERS).map((point) =>
               project(point)
             );
-            return <TrailDots key={`trail-${pin.packet_id}`} points={trail} color="#F59E0B" />;
+            return <TrailDots key={`trail-${pin.packet_id}`} points={trail} color={WARN} />;
           })}
 
+          {/* Cell Tower Vector Dots (no bulky permanent labels) */}
           {CELL_TOWERS.map((tower) => {
             const point = project(tower);
+            const color = tower.operational ? ACCENT : '#64748B';
             return (
               <Pressable
                 key={`pin-${tower.id}`}
                 accessibilityRole="button"
                 accessibilityLabel={tower.name}
-                hitSlop={8}
                 onPress={() =>
                   inspectPoint(
                     tower.name,
                     tower.operational
-                      ? `Live Tower · ${tower.radiusM}m range`
+                      ? `Cell Tower · ${tower.radiusM}m range`
                       : 'Tower Dark / Offline',
-                    tower
+                    tower,
+                    color
                   )
                 }
                 style={({ pressed }) => [
-                  styles.pinWrap,
-                  { left: point.x - 36, top: point.y - 16 },
+                  styles.hitTarget,
+                  { left: point.x - 24, top: point.y - 24 },
                   pressed ? styles.pressed : null,
                 ]}
               >
-                <View
-                  style={[
-                    styles.towerPin,
-                    { backgroundColor: tower.operational ? ACCENT : '#94A3B8' },
-                  ]}
-                >
-                  <Text style={styles.pinGlyph}>T</Text>
+                <View style={[styles.halo, { backgroundColor: tower.operational ? 'rgba(6, 182, 212, 0.22)' : 'rgba(100, 116, 139, 0.18)' }]}>
+                  <View style={[styles.towerDot, { backgroundColor: color }]} />
                 </View>
-                <Text style={styles.pinLabel} numberOfLines={1}>
-                  {tower.operational ? tower.name : `${tower.name} DARK`}
-                </Text>
               </Pressable>
             );
           })}
 
+          {/* Official Rescue Center Vector Markers */}
           {RESCUE_CENTERS.map((site) => {
             const point = project(site);
             return (
@@ -252,26 +317,23 @@ export function TacticalMap({
                 key={site.id}
                 accessibilityRole="button"
                 accessibilityLabel={site.name}
-                hitSlop={8}
                 onPress={() =>
-                  inspectPoint(site.name, `${site.agency} Rescue Center`, site)
+                  inspectPoint(site.name, `${site.agency} Rescue Center`, site, SAFE)
                 }
                 style={({ pressed }) => [
-                  styles.pinWrap,
-                  { left: point.x - 36, top: point.y - 18 },
+                  styles.hitTarget,
+                  { left: point.x - 24, top: point.y - 24 },
                   pressed ? styles.pressed : null,
                 ]}
               >
-                <View style={styles.shieldOfficial}>
-                  <Text style={styles.shieldText}>{site.agency}</Text>
+                <View style={[styles.halo, { backgroundColor: 'rgba(16, 185, 129, 0.22)' }]}>
+                  <View style={styles.rescueMarker} />
                 </View>
-                <Text style={styles.pinLabel} numberOfLines={1}>
-                  {site.name}
-                </Text>
               </Pressable>
             );
           })}
 
+          {/* Community & Self Safe-Zone Vector Dots */}
           {safeZones.map((zone) => {
             const point = project(zone);
             return (
@@ -279,30 +341,28 @@ export function TacticalMap({
                 key={zone.id}
                 accessibilityRole="button"
                 accessibilityLabel={zone.label}
-                hitSlop={8}
                 onPress={() =>
                   inspectPoint(
                     zone.label,
                     zone.source === 'self' ? 'Your Safe Beacon' : 'Peer Safe Beacon',
-                    zone
+                    zone,
+                    SAFE
                   )
                 }
                 style={({ pressed }) => [
-                  styles.pinWrap,
-                  { left: point.x - 36, top: point.y - 18 },
+                  styles.hitTarget,
+                  { left: point.x - 24, top: point.y - 24 },
                   pressed ? styles.pressed : null,
                 ]}
               >
-                <View style={styles.shield}>
-                  <Text style={styles.shieldText}>SAFE</Text>
+                <View style={[styles.halo, { backgroundColor: 'rgba(16, 185, 129, 0.24)' }]}>
+                  <View style={styles.safeDot} />
                 </View>
-                <Text style={styles.pinLabel} numberOfLines={1}>
-                  {zone.label}
-                </Text>
               </Pressable>
             );
           })}
 
+          {/* Local Peer Vector Dots */}
           {peers.map((peer) => {
             const point = project(peer);
             return (
@@ -310,89 +370,105 @@ export function TacticalMap({
                 key={peer.id}
                 accessibilityRole="button"
                 accessibilityLabel={peer.label}
-                hitSlop={8}
                 onPress={() =>
-                  inspectPoint(peer.label, `BLE/Wi-Fi Direct · ${peer.rssi} dBm`, peer)
+                  inspectPoint(
+                    peer.label,
+                    `Mesh Peer · ${peer.rssi} dBm`,
+                    peer,
+                    ACCENT
+                  )
                 }
                 style={({ pressed }) => [
-                  styles.peerWrap,
-                  { left: point.x - 32, top: point.y - 22 },
+                  styles.hitTarget,
+                  { left: point.x - 24, top: point.y - 24 },
                   pressed ? styles.pressed : null,
                 ]}
               >
-                {pulsePeers ? <PulseRing /> : null}
+                {pulsePeers ? <PulseRing color={ACCENT} /> : null}
                 <View style={styles.peerDot} />
-                <Text style={styles.pinLabel}>{peer.label}</Text>
               </Pressable>
             );
           })}
 
+          {/* Command SOS Pins */}
           {commandPins.map((pin) => {
             const point = project(pin);
+            const assigned = pin.status === 'RESCUE EN ROUTE';
+            const color = assigned ? WARN : SOS;
             return (
               <Pressable
                 key={pin.packet_id}
                 accessibilityRole="button"
                 accessibilityLabel={`SOS ${pin.packet_id}`}
-                hitSlop={8}
                 onPress={() =>
                   inspectPoint(
                     `SOS · ${pin.status}`,
-                    `${pin.hop_count} mesh hops`,
-                    pin
+                    `${pin.hop_count} mesh hops · ${pin.packet_id.slice(0, 12)}`,
+                    pin,
+                    color
                   )
                 }
                 style={({ pressed }) => [
-                  styles.pinWrap,
-                  { left: point.x - 36, top: point.y - 12 },
+                  styles.hitTarget,
+                  { left: point.x - 24, top: point.y - 24 },
                   pressed ? styles.pressed : null,
                 ]}
               >
-                <View
-                  style={[
-                    styles.sosDot,
-                    pin.status === 'RESCUE EN ROUTE' ? styles.sosAssigned : null,
-                  ]}
-                />
+                {!assigned ? <PulseRing color={SOS} /> : null}
+                <View style={[styles.sosDot, { backgroundColor: color }]} />
               </Pressable>
             );
           })}
 
+          {/* Active Local SOS Origin Dot */}
           {sosOrigin ? (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.pinWrap,
-                {
-                  left: project(sosOrigin).x - 36,
-                  top: project(sosOrigin).y - 11,
-                },
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Your SOS Distress Beacon"
+              onPress={() =>
+                inspectPoint(
+                  'SOS Distress Beacon',
+                  'Active local emergency broadcast',
+                  sosOrigin,
+                  SOS
+                )
+              }
+              style={({ pressed }) => [
+                styles.hitTarget,
+                { left: project(sosOrigin).x - 24, top: project(sosOrigin).y - 24 },
+                pressed ? styles.pressed : null,
               ]}
             >
+              <PulseRing color={SOS} />
               <View style={styles.sosDot} />
-              <Text style={styles.sosLabel}>SOS</Text>
-            </View>
+            </Pressable>
           ) : null}
 
-          <View
-            pointerEvents="none"
-            style={[
-              styles.userWrap,
-              { left: project(user).x - 16, top: project(user).y - 11 },
+          {/* User Node Indicator */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Your current GPS position"
+            onPress={() =>
+              inspectPoint('Your Device', 'Local mesh origin', user, INK)
+            }
+            style={({ pressed }) => [
+              styles.hitTarget,
+              { left: project(user).x - 24, top: project(user).y - 24 },
+              pressed ? styles.pressed : null,
             ]}
           >
             <View style={styles.userDot} />
-            <Text style={styles.youTag}>YOU</Text>
-          </View>
+          </Pressable>
         </>
       ) : null}
 
+      {/* Minimal Top-Right Zoom Controls */}
       <View style={styles.zoomStack}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Zoom in map"
           hitSlop={4}
-          onPress={() => adjustZoom(0.4)}
+          onPress={() => adjustZoom(0.5)}
           style={({ pressed }) => [styles.zoomButton, pressed ? styles.pressed : null]}
         >
           <Text style={styles.zoomText}>+</Text>
@@ -401,15 +477,15 @@ export function TacticalMap({
           accessibilityRole="button"
           accessibilityLabel="Zoom out map"
           hitSlop={4}
-          onPress={() => adjustZoom(-0.4)}
+          onPress={() => adjustZoom(-0.5)}
           style={({ pressed }) => [styles.zoomButton, pressed ? styles.pressed : null]}
         >
           <Text style={styles.zoomText}>-</Text>
         </Pressable>
-        {zoom > 1 ? (
+        {isPannedOrZoomed ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Reset map zoom"
+            accessibilityLabel="Reset map zoom and pan"
             hitSlop={4}
             onPress={() => adjustZoom(0)}
             style={({ pressed }) => [styles.zoomButton, pressed ? styles.pressed : null]}
@@ -419,6 +495,7 @@ export function TacticalMap({
         ) : null}
       </View>
 
+      {/* Sleek Dark Glass Popup Shown Only When Clicked */}
       {selected ? (
         <Pressable
           accessibilityRole="button"
@@ -428,24 +505,32 @@ export function TacticalMap({
             void triggerLightHaptic();
             setSelected(null);
           }}
-          style={({ pressed }) => [styles.callout, pressed ? styles.pressed : null]}
+          style={({ pressed }) => [
+            styles.callout,
+            {
+              bottom: popupBottomOffset,
+              borderColor: selected.accentColor,
+            },
+            Platform.OS === 'web'
+              ? ({ backdropFilter: 'blur(12px)' } as Record<string, unknown>)
+              : null,
+            pressed ? styles.pressed : null,
+          ]}
         >
-          <Text style={styles.calloutTitle}>{selected.title}</Text>
-          <Text style={styles.calloutDetail}>{selected.detail}</Text>
-          <Text style={styles.calloutCoords}>{selected.coords} · Tap to close</Text>
-        </Pressable>
-      ) : (
-        <View style={styles.legend} pointerEvents="none">
-          <View style={styles.legendRow}>
-            <View style={[styles.legendDot, { backgroundColor: ACCENT }]} />
-            <Text style={styles.legendText}>Tower</Text>
-            <View style={[styles.legendDot, { backgroundColor: SAFE }]} />
-            <Text style={styles.legendText}>Rescue / Safe</Text>
-            <View style={[styles.legendDot, { backgroundColor: SOS }]} />
-            <Text style={styles.legendText}>SOS</Text>
+          <View style={styles.calloutHeader}>
+            <View
+              style={[styles.calloutDot, { backgroundColor: selected.accentColor }]}
+            />
+            <Text style={styles.calloutTitle} numberOfLines={1}>
+              {selected.title}
+            </Text>
           </View>
-        </View>
-      )}
+          <Text style={styles.calloutDetail}>{selected.detail}</Text>
+          <Text style={styles.calloutCoords}>
+            {selected.coords} · Tap to dismiss
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -484,7 +569,7 @@ function TrailDots({
           pointerEvents="none"
           style={[
             styles.trailDot,
-            { left: dot.x - 3, top: dot.y - 3, backgroundColor: color },
+            { left: dot.x - 2.5, top: dot.y - 2.5, backgroundColor: color },
           ]}
         />
       ))}
@@ -492,7 +577,7 @@ function TrailDots({
   );
 }
 
-function PulseRing() {
+function PulseRing({ color }: { color: string }) {
   const [anim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
@@ -511,17 +596,17 @@ function PulseRing() {
 
   const scale = anim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.55, 1.85],
+    outputRange: [0.55, 1.9],
   });
   const opacity = anim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.6, 0],
+    outputRange: [0.65, 0],
   });
 
   return (
     <Animated.View
       pointerEvents="none"
-      style={[styles.pulse, { opacity, transform: [{ scale }] }]}
+      style={[styles.pulse, { borderColor: color, opacity, transform: [{ scale }] }]}
     />
   );
 }
@@ -559,136 +644,101 @@ function resolveTrail(
 const styles = StyleSheet.create({
   map: {
     flex: 1,
-    backgroundColor: '#EDF4FA',
-    borderRadius: 18,
+    backgroundColor: MAP_WASH,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: LINE,
     overflow: 'hidden',
+  },
+  mapFullBleed: {
+    borderRadius: 0,
+    borderWidth: 0,
   },
   gridH: {
     position: 'absolute',
     left: 0,
     right: 0,
     height: 1,
-    backgroundColor: '#DCE8F4',
+    backgroundColor: 'rgba(148, 163, 184, 0.07)',
   },
   gridV: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     width: 1,
-    backgroundColor: '#DCE8F4',
+    backgroundColor: 'rgba(148, 163, 184, 0.07)',
   },
   floodZone: {
     position: 'absolute',
     borderRadius: 28,
-    backgroundColor: 'rgba(59, 130, 246, 0.14)',
+    backgroundColor: 'rgba(6, 182, 212, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(37, 99, 235, 0.28)',
+    borderColor: 'rgba(6, 182, 212, 0.18)',
     borderStyle: 'dashed',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-  },
-  floodLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#1D4ED8',
-    opacity: 0.85,
   },
   road: {
     position: 'absolute',
-    height: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    height: 3,
+    backgroundColor: 'rgba(148, 163, 184, 0.2)',
     borderRadius: 2,
   },
   towerRing: {
     position: 'absolute',
     borderRadius: 999,
-    borderWidth: 1.5,
+    borderWidth: 1,
+    borderStyle: 'dashed',
   },
-  pinWrap: {
+  hitTarget: {
     position: 'absolute',
-    width: 72,
-    minHeight: 48,
+    width: 48,
+    height: 48,
     alignItems: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
   },
-  towerPin: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+  halo: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  towerDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
     borderWidth: 2,
-    borderColor: SURFACE,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: INK,
   },
-  pinGlyph: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: SURFACE,
-  },
-  pinLabel: {
-    marginTop: 2,
-    fontSize: 10,
-    fontWeight: '700',
-    color: INK,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    overflow: 'hidden',
+  rescueMarker: {
+    width: 15,
+    height: 15,
     borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-  },
-  shield: {
-    minWidth: 40,
-    height: 20,
-    borderRadius: 6,
     backgroundColor: SAFE,
-    borderWidth: 1.5,
-    borderColor: SURFACE,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 5,
+    borderWidth: 2,
+    borderColor: INK,
   },
-  shieldOfficial: {
-    minWidth: 44,
-    height: 20,
-    borderRadius: 6,
-    backgroundColor: '#047857',
-    borderWidth: 1.5,
-    borderColor: SURFACE,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 5,
-  },
-  shieldText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: SURFACE,
-  },
-  peerWrap: {
-    position: 'absolute',
-    width: 64,
-    height: 64,
-    alignItems: 'center',
+  safeDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: SAFE,
+    borderWidth: 2,
+    borderColor: INK,
   },
   peerDot: {
-    marginTop: 14,
     width: 14,
     height: 14,
     borderRadius: 7,
     backgroundColor: ACCENT,
     borderWidth: 2,
-    borderColor: SURFACE,
+    borderColor: MAP_WASH,
   },
   pulse: {
     position: 'absolute',
-    top: 7,
     width: 28,
     height: 28,
     borderRadius: 14,
     borderWidth: 2,
-    borderColor: ACCENT,
   },
   sosDot: {
     width: 18,
@@ -696,122 +746,79 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     backgroundColor: SOS,
     borderWidth: 2,
-    borderColor: SURFACE,
-  },
-  sosAssigned: {
-    backgroundColor: '#D97706',
-  },
-  sosLabel: {
-    marginTop: 2,
-    fontSize: 10,
-    fontWeight: '800',
-    color: SOS,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderRadius: 4,
-    paddingHorizontal: 4,
-  },
-  userWrap: {
-    position: 'absolute',
-    width: 32,
-    alignItems: 'center',
+    borderColor: INK,
   },
   userDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: INK,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: ACCENT,
     borderWidth: 3,
-    borderColor: SURFACE,
-  },
-  youTag: {
-    marginTop: 2,
-    fontSize: 9,
-    fontWeight: '800',
-    color: SURFACE,
-    backgroundColor: INK,
-    borderRadius: 4,
-    overflow: 'hidden',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
+    borderColor: INK,
   },
   trailDot: {
     position: 'absolute',
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
   zoomStack: {
     position: 'absolute',
-    right: 8,
-    top: 10,
+    right: 12,
+    top: 12,
+    zIndex: 1000,
     gap: 8,
   },
   zoomButton: {
     minWidth: 48,
     minHeight: 48,
     borderRadius: 12,
-    backgroundColor: SURFACE,
+    backgroundColor: GLASS_STRONG,
     borderWidth: 1,
-    borderColor: LINE,
+    borderColor: LINE_STRONG,
     alignItems: 'center',
     justifyContent: 'center',
   },
   zoomText: {
     fontSize: 20,
-    fontWeight: '800',
+    fontWeight: '700',
     color: INK,
   },
   zoomReset: {
-    fontSize: 14,
+    fontFamily: MONO,
+    fontSize: 13,
     fontWeight: '800',
     color: ACCENT,
   },
   pressed: {
-    opacity: 0.88,
-    transform: [{ scale: 0.97 }],
-  },
-  legend: {
-    position: 'absolute',
-    left: 8,
-    bottom: 8,
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: LINE,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  legendText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: SLATE,
-    marginRight: 4,
+    opacity: 0.85,
+    transform: [{ scale: 0.96 }],
   },
   callout: {
     position: 'absolute',
-    left: 8,
-    right: 8,
-    bottom: 8,
+    left: 12,
+    right: 12,
+    zIndex: 950,
     minHeight: 48,
-    backgroundColor: SURFACE,
-    borderRadius: 12,
+    backgroundColor: GLASS_STRONG,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: ACCENT,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 2,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 3,
+  },
+  calloutHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  calloutDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
   calloutTitle: {
+    flex: 1,
     fontSize: 15,
     fontWeight: '800',
     color: INK,
@@ -823,6 +830,6 @@ const styles = StyleSheet.create({
   calloutCoords: {
     fontFamily: MONO,
     fontSize: 12,
-    color: ACCENT,
+    color: MUTED,
   },
 });

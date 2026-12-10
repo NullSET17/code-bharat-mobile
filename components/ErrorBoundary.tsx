@@ -31,15 +31,12 @@ export class ErrorBoundary extends React.Component<
 
   override componentDidCatch(error: Error, _errorInfo: React.ErrorInfo): void {
     if (__DEV__) {
-      // Never expose raw stack traces in production UI alerts/toasts.
       console.warn('[ErrorBoundary] Caught runtime error:', error.message);
     }
   }
 
   private handleReset = (): void => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {
-      // Haptics may be unavailable on web or simulators.
-    });
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     this.setState({ hasError: false });
     this.props.onReset?.();
   };
@@ -55,8 +52,8 @@ export class ErrorBoundary extends React.Component<
           <Text style={styles.badge}>RECOVERY MODE</Text>
           <Text style={styles.title}>Something went wrong</Text>
           <Text style={styles.description}>
-            The app caught an unexpected issue and prevented a crash. Tap below
-            to restore a clean session.
+            FloodMesh caught an unexpected issue and prevented a crash. Tap
+            below to restore a clean tactical session.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -78,15 +75,15 @@ export class ErrorBoundary extends React.Component<
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#090D16',
     justifyContent: 'center',
     padding: 20,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: 'rgba(148, 163, 184, 0.2)',
     padding: 24,
     gap: 12,
   },
@@ -94,8 +91,8 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     fontSize: 12,
     fontWeight: '700',
-    color: '#2563EB',
-    backgroundColor: '#EFF6FF',
+    color: '#06B6D4',
+    backgroundColor: 'rgba(6, 182, 212, 0.14)',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
@@ -104,19 +101,19 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#F8FAFC',
   },
   description: {
     fontSize: 15,
     lineHeight: 22,
-    color: '#475569',
+    color: '#CBD5E1',
   },
   button: {
     marginTop: 8,
     minHeight: 48,
     minWidth: 48,
     borderRadius: 12,
-    backgroundColor: '#2563EB',
+    backgroundColor: '#06B6D4',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
@@ -126,7 +123,7 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     fontSize: 16,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontWeight: '800',
+    color: '#090D16',
   },
 });
