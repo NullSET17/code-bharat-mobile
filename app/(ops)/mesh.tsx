@@ -10,8 +10,27 @@ import {
   useCopyBanner,
 } from '@components/mesh/MeshChrome';
 import { useMesh } from '@components/mesh/MeshContext';
-import { formatDistance, formatGps, haversineMeters, nearestOperationalTower } from '@components/mesh/geo';
-import { ACCENT, CANVAS, INK, LINE, MONO, MUTED, SLATE, SURFACE } from '@components/mesh/theme';
+import {
+  formatDistance,
+  formatGps,
+  haversineMeters,
+  nearestOperationalTower,
+} from '@components/mesh/geo';
+import {
+  ACCENT,
+  CANVAS,
+  GLASS,
+  INK,
+  LINE,
+  LINE_STRONG,
+  MONO,
+  MUTED,
+  SAFE,
+  SLATE,
+  SOS,
+  SURFACE,
+  WARN,
+} from '@components/mesh/theme';
 import type { DistressPacket } from '@components/mesh/types';
 import { SCREEN_DEMO_SAMPLES } from '@/lib/mock-data';
 
@@ -24,7 +43,8 @@ const STEPS = [
 export default function MeshRelayScreen() {
   const mesh = useMesh();
   const clipboard = useCopyBanner();
-  const showSkeleton = mesh.isBusy && (mesh.busyKind === 'relay' || mesh.busyKind === 'scenario');
+  const showSkeleton =
+    mesh.isBusy && (mesh.busyKind === 'relay' || mesh.busyKind === 'scenario');
   const discovery =
     mesh.isBusy && (mesh.busyKind === 'sos' || mesh.busyKind === 'scenario')
       ? 'SCANNING'
@@ -34,14 +54,21 @@ export default function MeshRelayScreen() {
 
   if (showSkeleton) {
     return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
+      <SafeAreaView style={styles.safe} edges={['bottom']}>
         <MeshSkeleton steps={STEPS} activeIndex={mesh.loadingStepIndex} />
       </SafeAreaView>
     );
   }
 
+  const roleColor =
+    mesh.role === 'Tower Gateway'
+      ? SAFE
+      : mesh.role === 'Distress Node'
+        ? SOS
+        : WARN;
+
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['bottom']}>
       <View style={styles.headerBlock}>
         {mesh.errorMessage ? (
           <ErrorBanner
@@ -53,14 +80,18 @@ export default function MeshRelayScreen() {
         ) : null}
 
         <View style={styles.card}>
-          <Text style={styles.eyebrow}>HARDWARE SCANNER</Text>
-          <Text style={styles.title}>Local peer discovery {discovery}</Text>
-          <Text style={styles.body}>
-            BLE / Wi-Fi Direct simulation · next hop {mesh.nextHopLabel}
-          </Text>
-          <View style={styles.rolePill}>
-            <Text style={styles.roleText}>{mesh.role}</Text>
+          <View style={styles.rowBetween}>
+            <Text style={styles.eyebrow}>P2P HARDWARE SCANNER</Text>
+            <View style={[styles.rolePill, { borderColor: roleColor }]}>
+              <View style={[styles.roleDot, { backgroundColor: roleColor }]} />
+              <Text style={[styles.roleText, { color: roleColor }]}>{mesh.role}</Text>
+            </View>
           </View>
+          <Text style={styles.title}>Local peer discovery · {discovery}</Text>
+          <Text style={styles.body}>
+            BLE / Wi-Fi Direct mesh · next hop{' '}
+            <Text style={styles.monoInline}>{mesh.nextHopLabel}</Text>
+          </Text>
         </View>
 
         <Pressable
@@ -79,7 +110,7 @@ export default function MeshRelayScreen() {
       </View>
 
       <View style={styles.hopPane}>
-        <Text style={styles.sectionLabel}>Hop chain</Text>
+        <Text style={styles.sectionLabel}>Hop-Chain Routing</Text>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -101,7 +132,7 @@ export default function MeshRelayScreen() {
                   : '--';
             return (
               <View key={stop.key} style={styles.hopItem}>
-                {index > 0 ? <Text style={styles.arrow}>→</Text> : null}
+                {index > 0 ? <View style={styles.dashedConnector} /> : null}
                 <View
                   style={[
                     styles.hopNode,
@@ -111,7 +142,14 @@ export default function MeshRelayScreen() {
                   ]}
                 >
                   <Text style={styles.hopNodeText}>{stop.label}</Text>
-                  <Text style={styles.hopNodeMeta}>{hopMeta}</Text>
+                  <Text
+                    style={[
+                      styles.hopNodeMeta,
+                      stop.kind === 'tower' ? { color: ACCENT } : null,
+                    ]}
+                  >
+                    {hopMeta}
+                  </Text>
                 </View>
               </View>
             );
@@ -126,7 +164,7 @@ export default function MeshRelayScreen() {
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View style={styles.listHeader}>
-            <Text style={styles.sectionLabel}>Local offline packet queue</Text>
+            <Text style={styles.sectionLabel}>Offline Packet Queue</Text>
             {mesh.telemetry ? <TelemetryBar telemetry={mesh.telemetry} /> : null}
             {clipboard.banner}
             {mesh.packets.length > 0 ? (
@@ -196,19 +234,41 @@ function PacketRow({
   onCopy: () => void;
 }) {
   const uploaded = packet.delivery === 'Uploaded to Rescue HQ';
+  const isSos = packet.kind === 'SOS';
   return (
     <View style={styles.card}>
       <View style={styles.rowBetween}>
-        <Text style={styles.cardLabel}>{packet.kind === 'SOS' ? 'SOS' : 'SAFE ZONE'}</Text>
-        <Text style={[styles.badge, uploaded ? styles.badgeUp : styles.badgeOff]}>
-          {packet.delivery}
-        </Text>
+        <View style={styles.kindRow}>
+          <View
+            style={[
+              styles.kindDot,
+              { backgroundColor: isSos ? SOS : SAFE },
+            ]}
+          />
+          <Text style={styles.cardLabel}>
+            {isSos ? 'SOS DISTRESS' : 'SAFE ZONE BEACON'}
+          </Text>
+        </View>
+        <View style={[styles.badge, uploaded ? styles.badgeUp : styles.badgeOff]}>
+          <Text
+            style={[
+              styles.badgeText,
+              { color: uploaded ? SAFE : WARN },
+            ]}
+          >
+            {uploaded ? 'UPLOADED TO HQ' : 'RELAYING OFFLINE'}
+          </Text>
+        </View>
       </View>
+
       <Text style={styles.mono}>ID {packet.packet_id}</Text>
-      <Text style={styles.body}>Origin GPS {formatGps(packet)}</Text>
       <Text style={styles.body}>
-        Hop count {packet.hop_count} · {packet.status}
+        GPS <Text style={styles.monoInline}>{formatGps(packet)}</Text>
       </Text>
+      <Text style={styles.body}>
+        Hops <Text style={styles.monoInline}>{packet.hop_count}</Text> · {packet.status}
+      </Text>
+
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Copy packet ${packet.packet_id}`}
@@ -233,19 +293,20 @@ const styles = StyleSheet.create({
   },
   headerBlock: {
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     gap: 8,
   },
   card: {
-    backgroundColor: SURFACE,
-    borderRadius: 16,
+    backgroundColor: GLASS,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: LINE,
     padding: 14,
     gap: 6,
   },
   eyebrow: {
-    fontSize: 12,
+    fontFamily: MONO,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.6,
     color: ACCENT,
@@ -260,45 +321,66 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: SLATE,
   },
+  monoInline: {
+    fontFamily: MONO,
+    fontSize: 14,
+    color: INK,
+  },
   cardLabel: {
     flexShrink: 1,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
     color: INK,
   },
+  kindRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  kindDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
   rolePill: {
-    alignSelf: 'flex-start',
-    marginTop: 4,
-    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     borderRadius: 999,
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 12,
-    justifyContent: 'center',
+    borderWidth: 1,
+    backgroundColor: SURFACE,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  roleDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   roleText: {
-    fontSize: 15,
+    fontFamily: MONO,
+    fontSize: 11,
     fontWeight: '800',
-    color: ACCENT,
   },
   pulseButton: {
-    minHeight: 52,
+    minHeight: 50,
     minWidth: 48,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: ACCENT,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pulseText: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
-    color: SURFACE,
-    letterSpacing: 0.3,
+    color: CANVAS,
+    letterSpacing: 0.4,
   },
   hopPane: {
     paddingHorizontal: 12,
     paddingTop: 12,
     gap: 8,
-    maxHeight: 168,
+    maxHeight: 140,
   },
   sectionLabel: {
     fontSize: 16,
@@ -307,58 +389,60 @@ const styles = StyleSheet.create({
   },
   hopRow: {
     alignItems: 'center',
-    gap: 8,
     paddingRight: 12,
   },
   hopItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
   },
-  arrow: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: MUTED,
+  dashedConnector: {
+    width: 24,
+    height: 0,
+    borderTopWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: ACCENT,
+    marginHorizontal: 4,
   },
   hopNode: {
-    minHeight: 48,
-    minWidth: 88,
+    minHeight: 52,
+    minWidth: 96,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: LINE,
-    backgroundColor: SURFACE,
+    backgroundColor: GLASS,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
     paddingVertical: 6,
+    gap: 2,
   },
   hopSelf: {
-    borderColor: INK,
+    borderColor: LINE_STRONG,
   },
   hopTower: {
     borderColor: ACCENT,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: 'rgba(6, 182, 212, 0.12)',
   },
   hopCurrent: {
-    borderWidth: 2,
-    borderColor: ACCENT,
+    borderWidth: 1.5,
+    borderColor: WARN,
   },
   hopNodeText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: INK,
   },
   hopNodeMeta: {
     fontFamily: MONO,
     fontSize: 11,
-    color: SLATE,
+    color: MUTED,
   },
   list: {
     flex: 1,
   },
   listContent: {
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     paddingBottom: 16,
   },
   listHeader: {
@@ -376,32 +460,35 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   badge: {
-    fontSize: 12,
-    fontWeight: '800',
-    overflow: 'hidden',
     borderRadius: 999,
-    paddingHorizontal: 8,
+    borderWidth: 1,
+    paddingHorizontal: 9,
     paddingVertical: 4,
   },
   badgeOff: {
-    color: '#9A3412',
-    backgroundColor: '#FFEDD5',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
   },
   badgeUp: {
-    color: '#065F46',
-    backgroundColor: '#D1FAE5',
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+  },
+  badgeText: {
+    fontFamily: MONO,
+    fontSize: 11,
+    fontWeight: '800',
   },
   mono: {
     fontFamily: MONO,
     fontSize: 12,
-    color: SLATE,
+    color: MUTED,
   },
   copyButton: {
     minHeight: 48,
     minWidth: 48,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: LINE_STRONG,
     backgroundColor: SURFACE,
     alignItems: 'center',
     justifyContent: 'center',
@@ -415,7 +502,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   pressed: {
-    opacity: 0.88,
+    opacity: 0.85,
     transform: [{ scale: 0.97 }],
   },
 });
